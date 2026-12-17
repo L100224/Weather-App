@@ -284,9 +284,9 @@ const addCityToSaved = (city, event) => {
   if (!city) return
 
   if (!isCitySaved(city)) {
-    savedCities.value.unshift({ 
-      name: city.name, 
-      lan: city.lan, 
+    savedCities.value.unshift({
+      name: city.name,
+      lan: city.lan,
       lon: city.lon,
       country: city.country || '',
       admin1: city.admin1 || ''
@@ -331,13 +331,13 @@ const selectLastSearchedCity = () => {
 // Aus gespeicherten Städten auswählen
 const selectSavedCity = (city) => {
   if (isEditingSaved.value) return
-  setActiveCity({ 
-    name: city.name, 
-    lan: city.lan, 
-    lon: city.lon, 
+  setActiveCity({
+    name: city.name,
+    lan: city.lan,
+    lon: city.lon,
     country: city.country || '',
     admin1: city.admin1 || '',
-    isCurrentLocation: false 
+    isCurrentLocation: false
   })
   closeMenu()
 }
@@ -379,13 +379,76 @@ const getGeoPermissionState = async () => {
   return fallbackState
 }
 
-// Gemeinsame Verarbeitung erfolgreicher GPS-Koordinaten
+// Ermittelt die Landeshauptstadt als sicheres Backup ohne IP-API
+const getFallbackCapitalCity = () => {
+  let timeZone = ''
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch { }
+
+  let lang = ''
+  try {
+    lang = (navigator.language || '').toLowerCase()
+  } catch { }
+
+  // Automatische Zuordnung nach Zeitzone / Sprache
+  if (timeZone === 'Europe/Vienna' || lang.endsWith('-at')) {
+    return { name: 'Wien', country: 'Österreich', admin1: 'Wien', lan: 48.20849, lon: 16.37208, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Zurich' || lang.endsWith('-ch')) {
+    return { name: 'Bern', country: 'Schweiz', admin1: 'Kanton Bern', lan: 46.94809, lon: 7.44744, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Paris' || lang.startsWith('fr')) {
+    return { name: 'Paris', country: 'Frankreich', admin1: 'Île-de-France', lan: 48.85341, lon: 2.3488, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Rome' || lang.startsWith('it')) {
+    return { name: 'Rom', country: 'Italien', admin1: 'Latium', lan: 41.89193, lon: 12.51133, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Madrid' || lang.startsWith('es')) {
+    return { name: 'Madrid', country: 'Spanien', admin1: 'Madrid', lan: 40.4165, lon: -3.70256, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Amsterdam' || lang.endsWith('-nl')) {
+    return { name: 'Amsterdam', country: 'Niederlande', admin1: 'Nordholland', lan: 52.37403, lon: 4.88969, isRealGps: false }
+  }
+  if (timeZone === 'Europe/Brussels' || lang.endsWith('-be')) {
+    return { name: 'Brüssel', country: 'Belgien', admin1: 'Region Brüssel-Hauptstadt', lan: 50.85045, lon: 4.34878, isRealGps: false }
+  }
+  if (timeZone === 'Europe/London' || lang === 'en-gb') {
+    return { name: 'London', country: 'Vereinigtes Königreich', admin1: 'England', lan: 51.50853, lon: -0.12574, isRealGps: false }
+  }
+
+  // Standard: Deutschland (Berlin)
+  return { name: 'Berlin', country: 'Deutschland', admin1: 'Berlin', lan: 52.52437, lon: 13.41053, isRealGps: false }
+}
+
+// Fallback beim ersten Start (Landeshauptstadt statt fehlerhafter IP-API)
+const loadFallbackCity = () => {
+  if (currentLocation.value) {
+    setActiveCity({ ...currentLocation.value, isCurrentLocation: true })
+    return
+  }
+
+  if (savedCities.value.length > 0) {
+    setActiveCity({ ...savedCities.value[0], isCurrentLocation: false })
+    return
+  }
+
+  const fallback = getFallbackCapitalCity()
+  currentLocation.value = fallback
+  localStorage.setItem('weather_gps_location', JSON.stringify(fallback))
+  setActiveCity({ ...fallback, isCurrentLocation: true })
+}
+
+// Gemeinsame Verarbeitung erfolgreicher GPS-Koordinaten (jetzt mit Land & Bundesland)
 const applyGpsCoordinates = async (latitude, longitude, switchToIt = false) => {
   hasResolvedGpsThisSession.value = true
   geoPermissionState.value = 'granted'
   localStorage.setItem('weather_loc_permission', 'granted')
 
   let locationName = 'Mein Standort'
+  let country = ''
+  let admin1 = ''
+
   try {
     const response = await fetch(
       `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&zoom=10&addressdetails=1&accept-language=de`
@@ -395,6 +458,8 @@ const applyGpsCoordinates = async (latitude, longitude, switchToIt = false) => {
       const address = data.address || {}
       locationName =
         address.city || address.town || address.village || address.municipality || 'Mein Standort'
+      country = address.country || ''
+      admin1 = address.state || address.county || ''
     }
   } catch (e) {
     console.error('Reverse Geocoding Fehler:', e)
@@ -404,6 +469,8 @@ const applyGpsCoordinates = async (latitude, longitude, switchToIt = false) => {
     name: locationName,
     lan: latitude,
     lon: longitude,
+    country,
+    admin1,
     isRealGps: true
   }
 
@@ -507,47 +574,7 @@ const selectLocationCity = async () => {
   requestGpsLocation({ showFeedback: true, switchToIt: true })
 }
 
-// Fallback beim allerersten Start (IP-Stadt oder Berlin)
-const loadFallbackCity = async () => {
-  if (currentLocation.value) {
-    setActiveCity({ ...currentLocation.value, isCurrentLocation: true })
-    return
-  }
 
-  if (savedCities.value.length > 0) {
-    setActiveCity({ ...savedCities.value[0], isCurrentLocation: false })
-    return
-  }
-
-  try {
-    const res = await fetch('https://ipapi.co/json/')
-    const data = await res.json()
-    if (data?.city) {
-      const geoRes = await fetch(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(data.city)}&count=1&language=de&format=json`
-      )
-      const geoData = await geoRes.json()
-      if (geoData.results?.length) {
-        const fallback = {
-          name: geoData.results[0].name,
-          lan: geoData.results[0].latitude,
-          lon: geoData.results[0].longitude,
-          isRealGps: false
-        }
-        currentLocation.value = fallback
-        localStorage.setItem('weather_gps_location', JSON.stringify(fallback))
-        setActiveCity({ ...fallback, isCurrentLocation: true })
-        return
-      }
-    }
-    throw new Error()
-  } catch {
-    const fallback = { name: 'Berlin', lan: 52.52437, lon: 13.41053, isRealGps: false }
-    currentLocation.value = fallback
-    localStorage.setItem('weather_gps_location', JSON.stringify(fallback))
-    setActiveCity({ ...fallback, isCurrentLocation: true })
-  }
-}
 
 // Suche mit Debounce + Abbruch alter Requests
 let searchTimer = null
@@ -758,11 +785,11 @@ const getWeatherIcon = (wmoCode, isDay, precipitation = 0, cloudCover = 50) => {
     } else {
       iconName = isDay === 1 ? 'overcast-day-fog' : 'overcast-night-fog';
     }
-  } 
+  }
   // 2. GEWITTER-BEHANDLUNG (WMO 95, 96, 97, 99)
   else if ([95, 96, 97, 99].includes(wmoCode)) {
     const hasRain = precipitation > 0;
-    
+
     if (hasRain) {
       if (precipitation < 1.0) {
         iconName = isDay === 1 ? 'thunderstorms-mostly-clear-day-drizzle' : 'thunderstorms-mostly-clear-night-drizzle';
@@ -780,7 +807,7 @@ const getWeatherIcon = (wmoCode, isDay, precipitation = 0, cloudCover = 50) => {
         iconName = isDay === 1 ? 'thunderstorms-overcast-day' : 'thunderstorms-overcast-night';
       }
     }
-  } 
+  }
   // 3. STANDARD- ODER REGEN-/SCHNEE-BEHANDLUNG
   else {
     const icon = meteoconIcons[wmoCode];
@@ -1194,7 +1221,7 @@ const hourlyData = computed(() => {
     let dayLabel = "";
     if (datePart !== lastSeenDay) {
       lastSeenDay = datePart;
-      
+
       const todayStr = currentLocalTime.slice(0, 10);
       const tomorrowStr = new Date(new Date(todayStr).setDate(new Date(todayStr).getDate() + 1)).toISOString().slice(0, 10);
 
@@ -1296,7 +1323,7 @@ const dailyData = computed(() => {
   return daily.time.slice(0, 7).map((date, dayIndex) => {
     const sunrise = daily.sunrise[dayIndex];
     const sunset = daily.sunset[dayIndex];
-    const nextSunrise = daily.sunrise[dayIndex + 1] || 
+    const nextSunrise = daily.sunrise[dayIndex + 1] ||
       new Date(new Date(sunrise).getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16);
 
     const dayIndices = [];
@@ -1313,7 +1340,7 @@ const dailyData = computed(() => {
 
     const dayRain = dayIndices.reduce((sum, idx) => sum + (hourly.precipitation[idx] || 0), 0);
     const nightRain = nightIndices.reduce((sum, idx) => sum + (hourly.precipitation[idx] || 0), 0);
-    
+
     const totalPeriodRain = Math.round((dayRain + nightRain) * 10) / 10;
 
     const dayIcon = getPeriodWeatherIcon(dayIndices, 1);
@@ -1354,18 +1381,20 @@ const dailyData = computed(() => {
       <div class="current-bar-title">
         <h2 style="font-weight: bold;">{{ selectedCity?.name || 'Lade...' }}</h2>
         <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
-          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-          <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+          <path
+            d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
           <path d="m2 2 20 20" />
           <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
           <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
         </svg>
-        <svg v-else-if="selectedCity?.isCurrentLocation"
-          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+        <svg v-else-if="selectedCity?.isCurrentLocation" class="lucide-icon title-pin-icon" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+          aria-hidden="true">
+          <path
+            d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
           <circle cx="12" cy="10" r="3" />
         </svg>
       </div>
@@ -1426,14 +1455,15 @@ const dailyData = computed(() => {
               <div class="city-text-wrap">
                 <span class="city-name">{{ lastSearchedCity.name }}</span>
                 <span v-if="lastSearchedCity.country || lastSearchedCity.admin1" class="city-subtitle">
-                  {{ lastSearchedCity.country }}<template v-if="lastSearchedCity.admin1"> · {{ lastSearchedCity.admin1 }}</template>
+                  {{ lastSearchedCity.country }}<template v-if="lastSearchedCity.admin1"> · {{ lastSearchedCity.admin1
+                    }}</template>
                 </span>
               </div>
             </div>
             <button v-if="!isCitySaved(lastSearchedCity)" class="action-icon-btn"
               @click="addCityToSaved(lastSearchedCity, $event)" title="Zur Liste hinzufügen">
-              <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14" />
                 <path d="M12 5v14" />
               </svg>
@@ -1462,7 +1492,7 @@ const dailyData = computed(() => {
           </div>
 
           <div class="saved-cities-container">
-            <!-- Standortstadt (immer ganz oben mit Lucide map-pin / map-pin-off) -->
+            <!-- Standortstadt (mit Untertitel und Hinzufügen-Button) -->
             <div v-if="currentLocation" class="menu-city-row location-city-row"
               :class="{ 'is-active': selectedCity?.isCurrentLocation }" @click="selectLocationCity">
               <div class="city-row-content">
@@ -1470,28 +1500,47 @@ const dailyData = computed(() => {
                   fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
                   aria-hidden="true">
                   <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-                  <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+                  <path
+                    d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
                   <path d="m2 2 20 20" />
                   <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
                   <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
                 </svg>
                 <svg v-else class="lucide-icon menu-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                  <path
+                    d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
-                <span class="city-name">{{ currentLocation.name }}</span>
+
+                <!-- Exakt wie in der Suche: Name oben, Land · Region darunter -->
+                <div class="city-text-wrap">
+                  <span class="city-name">{{ currentLocation.name }}</span>
+                  <span v-if="currentLocation.country || currentLocation.admin1" class="city-subtitle">
+                    {{ currentLocation.country }}<template v-if="currentLocation.admin1"> · {{ currentLocation.admin1
+                      }}</template>
+                  </span>
+                </div>
               </div>
+
+              <!-- Hinzufügen-Button (erscheint nur, wenn die Standortstadt noch nicht gespeichert ist) -->
+              <button v-if="!isCitySaved(currentLocation)" class="action-icon-btn"
+                @click="addCityToSaved(currentLocation, $event)" title="Standort zur Liste hinzufügen"
+                aria-label="Standort zur Liste hinzufügen">
+                <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12h14" />
+                  <path d="M12 5v14" />
+                </svg>
+              </button>
             </div>
             <!-- Gespeicherte Städte darunter -->
             <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
 
-            <div v-for="(city, index) in savedCities" :key="getCityKey(city)" class="menu-city-row"
-              :class="{
-                'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, city),
-                'is-editing': isEditingSaved
-              }"
-              @click="selectSavedCity(city)">
+            <div v-for="(city, index) in savedCities" :key="getCityKey(city)" class="menu-city-row" :class="{
+              'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, city),
+              'is-editing': isEditingSaved
+            }" @click="selectSavedCity(city)">
               <div class="city-row-content">
                 <div class="city-text-wrap">
                   <span class="city-name">{{ city.name }}</span>
@@ -1521,7 +1570,7 @@ const dailyData = computed(() => {
     </div>
 
     <div v-if="weather && hourlyData.length > 0" class="current-weather-card">
-      
+
       <div class="current-details">
         <span class="current-temp" style="font-weight: bold;">
           <img :src="hourlyData[0].icon" alt=" " class="current-icon"
@@ -1534,7 +1583,7 @@ const dailyData = computed(() => {
       </div>
       <br>
       <span class="current-apparent-temperature">Gefühlt wie {{ Math.round(weather.current.apparent_temperature)
-      }}{{
+        }}{{
           weather.hourly_units.temperature_2m }}</span>
     </div>
     <h2 class="forecast-title">48-Stunden-Vorhersage</h2>
@@ -1549,7 +1598,7 @@ const dailyData = computed(() => {
           </div>
           <span class="time">{{ hour.time }}</span>
           <img :src="hour.icon" alt="Wetter Icon"
-          style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
+            style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
           <span class="temperature-box">
             <img :src="thermoIconUrl" alt=" " class="thermo-icon" />
             {{ hour.temp }}{{ weather.hourly_units.temperature_2m }}
@@ -1625,9 +1674,9 @@ const dailyData = computed(() => {
         <span class="last-updated-text">
           <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
         </span>
-        <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }"
-          :disabled="isRefreshingWeather" @click="refreshAllCitiesWeather"
-          title="Wetterdaten aller Städte aktualisieren" aria-label="Alle Wetterdaten aktualisieren">
+        <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }" :disabled="isRefreshingWeather"
+          @click="refreshAllCitiesWeather" title="Wetterdaten aller Städte aktualisieren"
+          aria-label="Alle Wetterdaten aktualisieren">
           <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
@@ -1639,25 +1688,33 @@ const dailyData = computed(() => {
       </div>
 
       <!-- Rechts in der Ecke: Durchklickbarer Theme-Button -->
-      <button class="theme-toggle-btn" @click="cycleTheme" :title="themeTitles[themeMode]" :aria-label="themeTitles[themeMode]">
+      <button class="theme-toggle-btn" @click="cycleTheme" :title="themeTitles[themeMode]"
+        :aria-label="themeTitles[themeMode]">
         <!-- 1. System-Icon (Monitor) -->
-        <svg v-if="themeMode === 'system'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg v-if="themeMode === 'system'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect width="20" height="14" x="2" y="3" rx="2" />
           <line x1="8" x2="16" y1="21" y2="21" />
           <line x1="12" x2="12" y1="17" y2="21" />
         </svg>
 
         <!-- 2. Helles Icon (Sonne) -->
-        <svg v-else-if="themeMode === 'light'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg v-else-if="themeMode === 'light'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2" /><path d="M12 20v2" />
-          <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
-          <path d="M2 12h2" /><path d="M20 12h2" />
-          <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+          <path d="M12 2v2" />
+          <path d="M12 20v2" />
+          <path d="m4.93 4.93 1.41 1.41" />
+          <path d="m17.66 17.66 1.41 1.41" />
+          <path d="M2 12h2" />
+          <path d="M20 12h2" />
+          <path d="m6.34 17.66-1.41 1.41" />
+          <path d="m19.07 4.93-1.41 1.41" />
         </svg>
 
         <!-- 3. Dunkles Icon (Mond) -->
-        <svg v-else class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg v-else class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
         </svg>
       </button>
@@ -1943,23 +2000,43 @@ const dailyData = computed(() => {
 }
 
 @keyframes fadeInOverlay {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes fadeOutOverlay {
-  from { opacity: 1; }
-  to { opacity: 0; }
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 @keyframes slideInLeft {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
 }
 
 @keyframes slideOutLeft {
-  from { transform: translateX(0); }
-  to { transform: translateX(-100%); }
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
 }
 
 .side-menu-header {
@@ -2354,8 +2431,13 @@ const dailyData = computed(() => {
 }
 
 @keyframes spinRefresh {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Dezentes Popup-Badge (Toast) */
@@ -2412,9 +2494,15 @@ const dailyData = computed(() => {
 }
 
 @keyframes toastFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
+
 .badge-wrapper {
   height: 10px;
   display: flex;
@@ -2751,6 +2839,7 @@ const dailyData = computed(() => {
    REDUZIERTE ANIMATIONEN
    ========================================================= */
 @media (prefers-reduced-motion: reduce) {
+
   .hour-box,
   .city-search,
   .location-button,
