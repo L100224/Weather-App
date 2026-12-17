@@ -1402,16 +1402,7 @@ const dailyData = computed(() => {
                 </svg>
               </button>
             </div>
-            <!-- Falls Standort blockiert ist: direkter Recovery-Button (Chrome/Edge 144+) -->
-            <div v-if="geoPermissionState === 'denied'" class="geo-recovery-box">
-              <span class="geo-recovery-text">
-                {{ supportsGeolocationElement
-                  ? 'Standortzugriff blockiert:'
-                  : 'Standort blockiert (in den Browsereinstellungen freigeben)' }}
-              </span>
-              <component v-if="supportsGeolocationElement" :is="'geolocation'" class="native-geo-btn"
-                accuracymode="precise" @location="handleGeolocationElement" />
-            </div>
+            
             <!-- Gespeicherte Städte darunter -->
             <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
 
