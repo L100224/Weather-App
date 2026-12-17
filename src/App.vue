@@ -1261,7 +1261,6 @@ const dailyData = computed(() => {
   });
 });
 
-
 </script>
 
 <template>
