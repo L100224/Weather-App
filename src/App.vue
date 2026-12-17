@@ -1,7 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
 
-  
 const searchText = ref('')
 const searchResults = ref([])
 const selectedCity = ref(JSON.parse(localStorage.getItem('weather_last_opened_city') || 'null'))
