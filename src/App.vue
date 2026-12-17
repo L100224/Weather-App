@@ -1,332 +1,500 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
 
-const currentHour = new Date().toLocaleString('sv').slice(0, 14) + '00';
-
 const searchText = ref('')
 const searchResults = ref([])
-const selectedCity = ref(null);
-const weather = ref(null);
+const selectedCity = ref(JSON.parse(localStorage.getItem('weather_last_opened_city') || 'null'))
+const lastSearchedCity = ref(JSON.parse(localStorage.getItem('weather_last_searched_city') || 'null'))
+const savedCities = ref(JSON.parse(localStorage.getItem('weather_saved_cities') || '[]'))
 
-// Menü-Zustand & Animation
-const isMenuOpen = ref(false);
-const isMenuClosing = ref(false);
-const activeMenuIndex = ref(null);
+// Fallback-Migration von altem Key, falls vorhanden
+const storedLocation =
+  localStorage.getItem('weather_gps_location') ||
+  localStorage.getItem('weather_standard_city')
+const currentLocation = ref(storedLocation ? JSON.parse(storedLocation) : null)
 
-// Gespeicherte Städte laden
-const savedCities = ref(JSON.parse(localStorage.getItem('weather_saved_cities') || '[]'));
+// Wetter-Cache für alle Städte: { [cityKey]: { data, updatedAt } }
+const weatherCache = ref(JSON.parse(localStorage.getItem('weather_data_cache') || '{}'))
 
-// Aktuelle "Standardstadt" (Standort oder Fallback)
-const currentStandardCity = ref(JSON.parse(localStorage.getItem('weather_standard_city') || 'null'));
+// Menü- & UI-Zustände
+const isMenuOpen = ref(false)
+const isMenuClosing = ref(false)
+const isEditingSaved = ref(false)
+const isRefreshingWeather = ref(false)
 
-// Menü kontrolliert schließen mit Animation
-const closeMenu = () => {
-  isMenuClosing.value = true;
-  setTimeout(() => {
-    isMenuOpen.value = false;
-    isMenuClosing.value = false;
-    activeMenuIndex.value = null;
-  }, 200); // 200ms entspricht der Animationsdauer
-};
+// Session-Merker, ob GPS in diesem Seitenaufruf schon erfolgreich/beantwortet wurde
+const hasResolvedGpsThisSession = ref(false)
 
-// Hilfsfunktion: Setzt die aktive Stadt und speichert sie als "zuletzt geöffnet"
-const setAndSaveCurrentCity = (cityObj) => {
-  selectedCity.value = cityObj;
-  localStorage.setItem('weather_last_opened_city', JSON.stringify(cityObj));
-};
+// Dezentes Popup-Badge (Toast) statt alert()
+const statusToast = ref(null)
+let toastTimer = null
 
-// Stadt zu Favoriten hinzufügen (über das kleine + im Menü)
-const addCityToSaved = (city, event) => {
-  event.stopPropagation();
-  const exists = savedCities.value.some(
-    c => Math.abs(c.lan - city.lan) < 0.01 && Math.abs(c.lon - city.lon) < 0.01
-  );
-  if (!exists) {
-    savedCities.value.unshift({ name: city.name, lan: city.lan, lon: city.lon });
-    if (savedCities.value.length > 20) savedCities.value.pop();
-    localStorage.setItem('weather_saved_cities', JSON.stringify(savedCities.value));
+const showToast = (message, type = 'info', duration = 4000) => {
+  clearTimeout(toastTimer)
+  statusToast.value = { message, type }
+  toastTimer = setTimeout(() => {
+    statusToast.value = null
+  }, duration)
+}
+
+const dismissToast = () => {
+  clearTimeout(toastTimer)
+  statusToast.value = null
+}
+
+// Hilfsfunktionen für Stadt-Vergleich & Cache-Schlüssel
+const getCityKey = (city) => {
+  if (!city) return ''
+  return `${Number(city.lan).toFixed(3)}_${Number(city.lon).toFixed(3)}`
+}
+
+const isSamePlace = (a, b) =>
+  Boolean(a && b && Math.abs(a.lan - b.lan) < 0.01 && Math.abs(a.lon - b.lon) < 0.01)
+
+const isCitySaved = (city) => {
+  if (!city) return false
+  return savedCities.value.some(c => isSamePlace(c, city))
+}
+
+// Aktuelles Wetter & Aktualisierungszeit direkt aus dem Cache ableiten
+const weather = computed(() => {
+  const key = getCityKey(selectedCity.value)
+  return key ? weatherCache.value[key]?.data || null : null
+})
+
+const lastUpdatedTimestamp = computed(() => {
+  const key = getCityKey(selectedCity.value)
+  return key ? weatherCache.value[key]?.updatedAt || null : null
+})
+
+const formattedLastUpdated = computed(() => {
+  if (!lastUpdatedTimestamp.value) return ''
+  const date = new Date(lastUpdatedTimestamp.value)
+  const now = new Date()
+
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+
+  const timeStr = date.toLocaleTimeString('de-DE', {
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+
+  if (isSameDay) {
+    return `${timeStr} Uhr`
   }
-};
 
-// Gespeicherte Stadt löschen
+  const weekday = date.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')
+  const dateStr = date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
+  return `${weekday}, ${dateStr} · ${timeStr} Uhr`
+})
+
+// Cache speichern & alte Einträge nicht mehr benötigter Städte bereinigen
+const persistWeatherCache = () => {
+  const activeKeys = new Set(
+    [
+      selectedCity.value,
+      currentLocation.value,
+      lastSearchedCity.value,
+      ...savedCities.value
+    ]
+      .filter(Boolean)
+      .map(getCityKey)
+  )
+
+  const pruned = {}
+  Object.keys(weatherCache.value).forEach((key) => {
+    if (activeKeys.has(key)) {
+      pruned[key] = weatherCache.value[key]
+    }
+  })
+  weatherCache.value = pruned
+
+  try {
+    localStorage.setItem('weather_data_cache', JSON.stringify(pruned))
+  } catch (e) {
+    console.warn('Wetter-Cache konnte nicht gespeichert werden:', e)
+  }
+}
+
+// Wetterdaten für eine oder mehrere Städte gleichzeitig laden (Open-Meteo Multi-Location)
+const buildWeatherUrl = (lats, lons) =>
+  `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,is_day,cloud_cover&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,weather_code,precipitation_sum&forecast_days=9&timezone=auto&current=apparent_temperature`
+
+const fetchWeatherForCities = async (cities) => {
+  const uniqueMap = new Map()
+  cities.filter(Boolean).forEach((c) => {
+    const key = getCityKey(c)
+    if (key && !uniqueMap.has(key)) uniqueMap.set(key, c)
+  })
+
+  const uniqueCities = Array.from(uniqueMap.values())
+  if (uniqueCities.length === 0) return false
+
+  const lats = uniqueCities.map(c => c.lan).join(',')
+  const lons = uniqueCities.map(c => c.lon).join(',')
+
+  try {
+    const res = await fetch(buildWeatherUrl(lats, lons))
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+    const json = await res.json()
+    const results = Array.isArray(json) ? json : [json]
+    const now = Date.now()
+    const nextCache = { ...weatherCache.value }
+
+    uniqueCities.forEach((city, idx) => {
+      if (results[idx] && results[idx].hourly) {
+        nextCache[getCityKey(city)] = {
+          data: results[idx],
+          updatedAt: now
+        }
+      }
+    })
+
+    weatherCache.value = nextCache
+    persistWeatherCache()
+    return true
+  } catch {
+    // Fallback: Einzeln laden, falls bei einer Koordinate etwas hakt
+    const settled = await Promise.allSettled(
+      uniqueCities.map(async (city) => {
+        const res = await fetch(buildWeatherUrl(city.lan, city.lon))
+        if (!res.ok) throw new Error()
+        const data = await res.json()
+        return { city, data }
+      })
+    )
+
+    let anySuccess = false
+    const now = Date.now()
+    const nextCache = { ...weatherCache.value }
+
+    settled.forEach((item) => {
+      if (item.status === 'fulfilled' && item.value.data?.hourly) {
+        nextCache[getCityKey(item.value.city)] = {
+          data: item.value.data,
+          updatedAt: now
+        }
+        anySuccess = true
+      }
+    })
+
+    if (anySuccess) {
+      weatherCache.value = nextCache
+      persistWeatherCache()
+    }
+    return anySuccess
+  }
+}
+
+// Alle Städte manuell aktualisieren (ohne GPS-Abfrage!)
+const refreshAllCitiesWeather = async () => {
+  if (isRefreshingWeather.value) return
+  isRefreshingWeather.value = true
+
+  const allCities = [
+    selectedCity.value,
+    currentLocation.value,
+    lastSearchedCity.value,
+    ...savedCities.value
+  ]
+
+  const ok = await fetchWeatherForCities(allCities)
+  isRefreshingWeather.value = false
+
+  if (ok) {
+    showToast('Wetterdaten aller Städte aktualisiert.', 'info', 2500)
+  } else {
+    showToast('Wetterdaten konnten nicht aktualisiert werden.', 'warning', 4000)
+  }
+}
+
+// Menü kontrolliert schließen
+const closeMenu = () => {
+  isMenuClosing.value = true
+  setTimeout(() => {
+    isMenuOpen.value = false
+    isMenuClosing.value = false
+    isEditingSaved.value = false
+  }, 200)
+}
+
+// Aktive Stadt setzen & merken
+const setActiveCity = (cityObj) => {
+  selectedCity.value = cityObj
+  localStorage.setItem('weather_last_opened_city', JSON.stringify(cityObj))
+}
+
+// Stadt in die gespeicherte Liste aufnehmen
+const addCityToSaved = (city, event) => {
+  if (event) event.stopPropagation()
+  if (!city) return
+
+  if (!isCitySaved(city)) {
+    savedCities.value.unshift({ name: city.name, lan: city.lan, lon: city.lon })
+    if (savedCities.value.length > 20) savedCities.value.pop()
+    localStorage.setItem('weather_saved_cities', JSON.stringify(savedCities.value))
+    showToast(`„${city.name}“ gespeichert.`, 'info', 2500)
+  }
+}
+
+// Gespeicherte Stadt im Bearbeiten-Modus löschen
 const removeSavedCity = (index, event) => {
-  event.stopPropagation();
-  const removed = savedCities.value[index];
-  savedCities.value.splice(index, 1);
-  localStorage.setItem('weather_saved_cities', JSON.stringify(savedCities.value));
-  activeMenuIndex.value = null;
+  event.stopPropagation()
+  const removed = savedCities.value[index]
+  savedCities.value.splice(index, 1)
+  localStorage.setItem('weather_saved_cities', JSON.stringify(savedCities.value))
 
-  // Falls die gelöschte Stadt gerade aktiv war, auf Standardstadt zurückfallen
-  if (selectedCity.value && !selectedCity.value.isPin && selectedCity.value.name === removed.name) {
-    if (currentStandardCity.value) {
-      setAndSaveCurrentCity({ ...currentStandardCity.value, isPin: true });
+  if (savedCities.value.length === 0) {
+    isEditingSaved.value = false
+  }
+
+  // Falls gelöschte Stadt aktiv war -> zurück zur Standortstadt
+  if (
+    selectedCity.value &&
+    !selectedCity.value.isCurrentLocation &&
+    isSamePlace(selectedCity.value, removed)
+  ) {
+    if (currentLocation.value) {
+      setActiveCity({ ...currentLocation.value, isCurrentLocation: true })
     }
   }
-};
+  persistWeatherCache()
+}
+
+// Gesuchte Stadt im oberen Menü-Slot erneut auswählen
+const selectLastSearchedCity = () => {
+  if (!lastSearchedCity.value) return
+  setActiveCity({ ...lastSearchedCity.value, isCurrentLocation: false })
+  closeMenu()
+}
 
 // Aus gespeicherten Städten auswählen
 const selectSavedCity = (city) => {
-  setAndSaveCurrentCity({ name: city.name, lan: city.lan, lon: city.lon, isPin: false });
-  closeMenu();
-};
+  if (isEditingSaved.value) return
+  setActiveCity({ name: city.name, lan: city.lan, lon: city.lon, isCurrentLocation: false })
+  closeMenu()
+}
 
-// Standardstadt (Pin) auswählen
-const selectStandardCity = () => {
-  if (currentStandardCity.value) {
-    setAndSaveCurrentCity({ ...currentStandardCity.value, isPin: true });
-    closeMenu();
-  }
-};
-
-// Suchergebnis anklicken -> lädt als Standardstadt/aktuelle Stadt
+// Suchergebnis anklicken -> Suchfeld leeren, in "Zuletzt gesucht" ablegen, anzeigen
 const selectSearchCity = (city) => {
   const chosenCity = {
     name: city.name,
     lan: city.latitude,
-    lon: city.longitude,
-    isPin: true
-  };
-
-  currentStandardCity.value = chosenCity;
-  localStorage.setItem('weather_standard_city', JSON.stringify(chosenCity));
-
-  setAndSaveCurrentCity(chosenCity);
-
-  searchText.value = "";
-  searchResults.value = [];
-  closeMenu();
-}
-
-// Standort ermitteln (auf Knopfdruck oder beim Start)
-// Standort ermitteln (auf Knopfdruck oder beim Start)
-const fetchGeolocation = (isStartup = false) => {
-
-  if (!navigator.geolocation) {
-    if (!isStartup) alert('Dein Browser unterstützt keine Standortbestimmung.');
-    if (!selectedCity.value) loadFallbackCity();
-    return;
+    lon: city.longitude
   }
 
-  // Sicherheits-Timeout, falls der Browser komplett blockiert und weder success noch error feuert
-  let locationResolved = false;
-  const safetyTimer = setTimeout(() => {
-    if (!locationResolved) {
-      if (!isStartup) {
-        alert('Standort-Abfrage dauerhaft blockiert oder fehlgeschlagen. Bitte prüfe die Browsereinstellungen.');
-      }
-      if (!selectedCity.value) loadFallbackCity();
+  lastSearchedCity.value = chosenCity
+  localStorage.setItem('weather_last_searched_city', JSON.stringify(chosenCity))
+
+  setActiveCity({ ...chosenCity, isCurrentLocation: false })
+
+  searchText.value = ''
+  searchResults.value = []
+  closeMenu()
+}
+
+// Browser-Berechtigungsstatus sauber ermitteln
+const getGeoPermissionState = async () => {
+  if (navigator.permissions?.query) {
+    try {
+      const status = await navigator.permissions.query({ name: 'geolocation' })
+      localStorage.setItem('weather_loc_permission', status.state)
+      return status.state // 'granted' | 'prompt' | 'denied'
+    } catch {
+      // Fallback
     }
-  }, 8000);
+  }
+  return localStorage.getItem('weather_loc_permission') || 'prompt'
+}
+
+// GPS-Standort abfragen
+const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) => {
+  if (!navigator.geolocation) {
+    if (showFeedback) {
+      showToast('Dieser Browser unterstützt keine Standortbestimmung.', 'warning')
+    }
+    return
+  }
+
+  let locationResolved = false
+  const safetyTimer = setTimeout(() => {
+    if (!locationResolved && showFeedback) {
+      showToast('Standortabfrage dauert zu lange – zeige letzten bekannten Ort.', 'warning')
+    }
+  }, 9000)
 
   navigator.geolocation.getCurrentPosition(
     async (position) => {
-      locationResolved = true;
-      clearTimeout(safetyTimer);
-      localStorage.setItem('weather_loc_permission', 'granted');
+      locationResolved = true
+      clearTimeout(safetyTimer)
+      hasResolvedGpsThisSession.value = true
+      localStorage.setItem('weather_loc_permission', 'granted')
 
-      const latitude = position.coords.latitude;
-      const longitude = position.coords.longitude;
+      const latitude = position.coords.latitude
+      const longitude = position.coords.longitude
 
-      let locationName = 'Mein Standort';
+      let locationName = 'Mein Standort'
       try {
         const response = await fetch(
           `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&zoom=10&addressdetails=1&accept-language=de`
-        );
-        const data = await response.json();
-        const address = data.address || {};
-        locationName = address.city || address.town || address.village || address.municipality || 'Mein Standort';
+        )
+        if (response.ok) {
+          const data = await response.json()
+          const address = data.address || {}
+          locationName =
+            address.city || address.town || address.village || address.municipality || 'Mein Standort'
+        }
       } catch (e) {
-        console.error("Reverse Geocoding Fehler:", e);
+        console.error('Reverse Geocoding Fehler:', e)
       }
 
-      const newStdCity = { name: locationName, lan: latitude, lon: longitude, isPin: true };
-      currentStandardCity.value = newStdCity;
-      localStorage.setItem('weather_standard_city', JSON.stringify(newStdCity));
+      const gpsCity = {
+        name: locationName,
+        lan: latitude,
+        lon: longitude,
+        isRealGps: true
+      }
 
-      if (isStartup && !localStorage.getItem('weather_last_opened_city')) {
-        setAndSaveCurrentCity(newStdCity);
-      } else if (!isStartup) {
-        // Wenn manuell geklickt, direkt dorthin wechseln!
-        setAndSaveCurrentCity(newStdCity);
+      currentLocation.value = gpsCity
+      localStorage.setItem('weather_gps_location', JSON.stringify(gpsCity))
+
+      if (switchToIt || !selectedCity.value || selectedCity.value.isCurrentLocation) {
+        setActiveCity({ ...gpsCity, isCurrentLocation: true })
       }
     },
     (error) => {
-      locationResolved = true;
-      clearTimeout(safetyTimer);
-      localStorage.setItem('weather_loc_permission', 'denied');
-      console.error("Geolocation Fehler-Code:", error.code, error.message);
-      
-      if (!isStartup) {
-        alert('Standort konnte nicht ermittelt werden. Fehler: ' + error.message);
+      locationResolved = true
+      clearTimeout(safetyTimer)
+
+      if (error.code === error.PERMISSION_DENIED) {
+        localStorage.setItem('weather_loc_permission', 'denied')
+        if (showFeedback) {
+          showToast(
+            'Standort im Browser blockiert – bitte in den Website-Einstellungen freigeben.',
+            'warning',
+            5000
+          )
+        }
+      } else {
+        if (showFeedback) {
+          showToast(
+            'Standort konnte gerade nicht ermittelt werden – zeige letzten bekannten Ort.',
+            'warning',
+            4500
+          )
+        }
       }
-      if (!selectedCity.value) loadFallbackCity();
     },
-    { enableHighAccuracy: true, timeout: 7000, maximumAge: 0 }
-  );
-};
+    { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+  )
+}
 
-// Fallback Logik (IP-Hauptstadt oder erste gespeicherte Stadt)
+// Klick auf die Standortstadt im Menü
+const selectLocationCity = async () => {
+  if (currentLocation.value) {
+    setActiveCity({ ...currentLocation.value, isCurrentLocation: true })
+  }
+  closeMenu()
+
+  const permState = await getGeoPermissionState()
+
+  // Falls bereits dauerhaft erlaubt & echte GPS-Daten vorhanden:
+  // Nur gespeicherte Standortstadt anzeigen (wird erst beim Neuladen aktualisiert)
+  if (permState === 'granted' && currentLocation.value?.isRealGps) {
+    return
+  }
+
+  // Bei temporärer Freigabe ('prompt'), falls in dieser Session schon ermittelt -> nicht erneut nerven
+  if (permState === 'prompt' && hasResolvedGpsThisSession.value && currentLocation.value?.isRealGps) {
+    return
+  }
+
+  // Noch nicht erlaubt, temporär (nach Reload), blockiert ('denied') oder letzter Versuch war nur Fallback:
+  // Standortabfrage (nochmal) starten!
+  requestGpsLocation({ showFeedback: true, switchToIt: true })
+}
+
+// Fallback beim allerersten Start (IP-Stadt oder Berlin)
 const loadFallbackCity = async () => {
-  // 1. Wenn es bereits eine gespeicherte "Zuletzt geöffnet"-Stadt gibt, nimm diese
-  const lastOpened = localStorage.getItem('weather_last_opened_city');
-  if (lastOpened) {
-    selectedCity.value = JSON.parse(lastOpened);
-    return;
+  if (currentLocation.value) {
+    setActiveCity({ ...currentLocation.value, isCurrentLocation: true })
+    return
   }
 
-  // 2. Ansonsten Standardstadt
-  if (currentStandardCity.value) {
-    setAndSaveCurrentCity({ ...currentStandardCity.value, isPin: true });
-    return;
-  }
-
-  // 3. Ansonsten erster Favorit
   if (savedCities.value.length > 0) {
-    setAndSaveCurrentCity({ ...savedCities.value[0], isPin: false });
-    return;
+    setActiveCity({ ...savedCities.value[0], isCurrentLocation: false })
+    return
   }
 
-  // 4. IP-basierte Landeshauptstadt als Fallback
   try {
-    const res = await fetch('https://ipapi.co/json/');
-    const data = await res.json();
-    if (data && data.city) {
-      const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(data.city)}&count=1&language=de&format=json`);
-      const geoData = await geoRes.json();
-      if (geoData.results && geoData.results.length > 0) {
-        const fallback = { name: geoData.results[0].name, lan: geoData.results[0].latitude, lon: geoData.results[0].longitude, isPin: true };
-        currentStandardCity.value = fallback;
-        localStorage.setItem('weather_standard_city', JSON.stringify(fallback));
-        setAndSaveCurrentCity(fallback);
-        return;
+    const res = await fetch('https://ipapi.co/json/')
+    const data = await res.json()
+    if (data?.city) {
+      const geoRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(data.city)}&count=1&language=de&format=json`
+      )
+      const geoData = await geoRes.json()
+      if (geoData.results?.length) {
+        const fallback = {
+          name: geoData.results[0].name,
+          lan: geoData.results[0].latitude,
+          lon: geoData.results[0].longitude,
+          isRealGps: false
+        }
+        currentLocation.value = fallback
+        localStorage.setItem('weather_gps_location', JSON.stringify(fallback))
+        setActiveCity({ ...fallback, isCurrentLocation: true })
+        return
       }
     }
-    throw new Error();
-  } catch (e) {
-    const fallback = { name: "Berlin", lan: 52.52437, lon: 13.41053, isPin: true };
-    currentStandardCity.value = fallback;
-    setAndSaveCurrentCity(fallback);
+    throw new Error()
+  } catch {
+    const fallback = { name: 'Berlin', lan: 52.52437, lon: 13.41053, isRealGps: false }
+    currentLocation.value = fallback
+    localStorage.setItem('weather_gps_location', JSON.stringify(fallback))
+    setActiveCity({ ...fallback, isCurrentLocation: true })
   }
-};
+}
 
-// Initialisierung beim Start
-const initApp = () => {
-  const lastOpened = localStorage.getItem('weather_last_opened_city');
-  const storedStd = localStorage.getItem('weather_standard_city');
-  const savedPerm = localStorage.getItem('weather_loc_permission');
+// Suche mit Debounce + Abbruch alter Requests
+let searchTimer = null
+let searchController = null
 
-  if (storedStd) currentStandardCity.value = JSON.parse(storedStd);
+const clearSearch = () => {
+  clearTimeout(searchTimer)
+  searchController?.abort()
+  searchText.value = ''
+  searchResults.value = []
+}
 
-  if (lastOpened) {
-    selectedCity.value = JSON.parse(lastOpened);
-  } else {
-    loadFallbackCity();
-  }
+const searchCity = () => {
+  clearTimeout(searchTimer)
+  const query = searchText.value.trim()
 
-  // Im Hintergrund Standort aktualisieren, falls vorher erlaubt
-  if (savedPerm === 'granted') {
-    fetchGeolocation(true);
-  }
-};
-
-initApp();
-
-
-// search
-
-const searchCity = async () => {
-  const response = await fetch(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchText.value)}&count=8&language=de&format=json`
-  )
-
-  const data = await response.json()
-
-  if (!data.results || data.results.length === 0) {
+  if (query.length < 2) {
     searchResults.value = []
     return
   }
 
-  searchResults.value = data.results
+  searchTimer = setTimeout(async () => {
+    searchController?.abort()
+    searchController = new AbortController()
 
-}
-
-
-const getCurrentLocation = () => {
-  if (!navigator.geolocation) {
-    alert('Dein Browser unterstützt keine Standortbestimmung.')
-    return
-  }
-
-  navigator.geolocation.getCurrentPosition(
-    async (position) => {
-      const latitude = position.coords.latitude
-      const longitude = position.coords.longitude
-      try {
-        // Koordinaten in Ortsnamen umwandeln
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&zoom=10&addressdetails=1&accept-language=de`
-        )
-
-        if (!response.ok) {
-          throw new Error('Nominatim Anfrage fehlgeschlagen')
-        }
-
-        const data = await response.json()
-        const address = data.address || {}
-
-        // Den passendsten Ortsnamen auswählen
-        const locationName =
-          address.city ||
-          address.town ||
-          address.village ||
-          address.municipality ||
-          address.hamlet ||
-          address.county ||
-          'Unbekannter Standort'
-
-        selectedCity.value = {
-          name: locationName,
-          lan: latitude,
-          lon: longitude
-        }
-
-      } catch (error) {
-        console.error('Fehler beim Ermitteln des Ortsnamens:', error)
-
-        // Standort trotzdem verwenden, falls Nominatim nicht erreichbar ist
-        selectedCity.value = {
-          name: 'Mein Standort',
-          lan: latitude,
-          lon: longitude
-        }
-      }
-    },
-
-    (error) => {
-      switch (error.code) {
-        case error.PERMISSION_DENIED:
-          alert('Der Zugriff auf deinen Standort wurde verweigert.')
-          break
-
-        case error.POSITION_UNAVAILABLE:
-          alert('Dein Standort konnte nicht ermittelt werden.')
-          break
-
-        case error.TIMEOUT:
-          alert('Die Standortabfrage hat zu lange gedauert.')
-          break
-
-        default:
-          alert('Der Standort konnte nicht ermittelt werden.')
-      }
-    },
-
-    {
-      enableHighAccuracy: true,
-      timeout: 10000,
-      maximumAge: 300000
+    try {
+      const response = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=8&language=de&format=json`,
+        { signal: searchController.signal }
+      )
+      const data = await response.json()
+      searchResults.value = data.results || []
+    } catch (e) {
+      if (e.name !== 'AbortError') console.error(e)
     }
-  )
+  }, 300)
 }
 
 const weatherDescriptions = {
@@ -381,12 +549,42 @@ const weatherDescriptions = {
 };
 
 
-watch(selectedCity, async function (value) {
-  const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${value.lan}&longitude=${value.lon}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,is_day,cloud_cover&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,weather_code,precipitation_sum&forecast_days=9&timezone=auto&current=apparent_temperature`);
+watch(
+  selectedCity,
+  async (value) => {
+    if (!value) return
+    const key = getCityKey(value)
+    const cached = weatherCache.value[key]
+    const isStale = !cached || Date.now() - cached.updatedAt > 10 * 60 * 1000
 
-  weather.value = await response.json();
+    if (isStale) {
+      await fetchWeatherForCities([value])
+    }
+  },
+  { immediate: true }
+)
 
-}, { immediate: true });
+// Start / Reload Logik
+const initApp = async () => {
+  const isFirstOpen = !selectedCity.value
+
+  if (isFirstOpen) {
+    await loadFallbackCity()
+  }
+
+  // Standort NUR beim Start/Reload abfragen, wenn zuletzt die Standortstadt aktiv war (oder beim allerersten Öffnen)
+  if (selectedCity.value?.isCurrentLocation) {
+    const permState = await getGeoPermissionState()
+    if (permState === 'granted' || permState === 'prompt') {
+      requestGpsLocation({
+        showFeedback: isFirstOpen, // Beim ersten Öffnen Hinweis falls abgelehnt; bei späteren Reloads still
+        switchToIt: true
+      })
+    }
+  }
+}
+
+initApp()
 
 const getLocalTimeForTimezone = (timeZone) => {
   const now = new Date();
@@ -1044,30 +1242,54 @@ const dailyData = computed(() => {
 </script>
 
 <template>
-  <div class="weather-app" @click="activeMenuIndex = null">
+  <div class="weather-app">
 
-    <!-- OBERE LEISTE: Nur Menü-Symbol und direkt daneben der aktuelle Stadtname -->
+    <!-- OBERE LEISTE: Lucide Menü-Icon und aktueller Stadtname -->
     <div class="app-top-bar">
       <button class="menu-icon-btn" @click.stop="isMenuOpen = true" aria-label="Menü öffnen">
-        ☰
+        <svg class="lucide-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" x2="20" y1="12" y2="12" />
+          <line x1="4" x2="20" y1="6" y2="6" />
+          <line x1="4" x2="20" y1="18" y2="18" />
+        </svg>
       </button>
       <div class="current-bar-title">
-        <h2 style="font-weight: bold;">{{ selectedCity?.name || 'Lade...' }}</h2>
+        <h2>{{ selectedCity?.name || 'Lade...' }}</h2>
       </div>
     </div>
 
-    <!-- AUFKLAPPMENÜ (Mobile-optimiert mit Slide-Animation) -->
+    <!-- AUFKLAPPMENÜ -->
     <div v-if="isMenuOpen" class="side-menu-overlay" :class="{ 'closing': isMenuClosing }" @click.self="closeMenu">
       <div class="side-menu" :class="{ 'closing': isMenuClosing }">
 
-        <!-- Suchleiste oben im Menü mit Standort-Button -->
+        <div class="side-menu-header">
+          <span class="side-menu-title">Orte</span>
+          <button class="close-menu-btn" @click="closeMenu" aria-label="Menü schließen">
+            <svg class="lucide-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Suchleiste ohne Standort-Button -->
         <div class="search-container">
-          <div class="search-row">
-            <input v-model="searchText" @keyup="searchCity" type="text" class="city-search"
+          <div class="search-input-wrap">
+            <svg class="lucide-icon search-leading-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input v-model="searchText" @input="searchCity" type="text" class="city-search"
               placeholder="Stadt suchen..." />
-            <button class="location-button" @click="fetchGeolocation(false); closeMenu();"
-              title="Aktuellen Standort ermitteln">
-              📍
+            <button v-if="searchText" class="search-clear-btn" @click="clearSearch" aria-label="Suche leeren">
+              <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
             </button>
           </div>
 
@@ -1077,35 +1299,113 @@ const dailyData = computed(() => {
               <span>{{ city.country }} <template v-if="city.admin1">· {{ city.admin1 }}</template></span>
             </div>
           </div>
-
         </div>
 
-        <div class="menu-separator"></div>
-
-        <!-- Standardstadt (Standort / Fallback) -->
-        <div v-if="currentStandardCity" class="menu-city-row standard-city-row" @click="selectStandardCity">
-          <div class="city-row-content">
-            <span class="city-name">{{ currentStandardCity.name }}</span>
+        <!-- ABGETRENNTER BEREICH GANZ OBEN: Zuletzt gesuchte Stadt -->
+        <div v-if="lastSearchedCity" class="menu-section searched-section">
+          <div class="menu-section-header">
+            <span class="menu-section-label">Zuletzt gesucht</span>
           </div>
-          <button class="add-quick-btn" @click="addCityToSaved(currentStandardCity, $event)"
-            title="Zu Liste hinzufügen">+</button>
+          <div class="menu-city-row"
+            :class="{ 'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, lastSearchedCity) }"
+            @click="selectLastSearchedCity">
+            <div class="city-row-content">
+              <span class="city-name">{{ lastSearchedCity.name }}</span>
+            </div>
+            <button class="action-icon-btn" :class="{ 'is-saved': isCitySaved(lastSearchedCity) }"
+              :disabled="isCitySaved(lastSearchedCity)"
+              @click="addCityToSaved(lastSearchedCity, $event)"
+              :title="isCitySaved(lastSearchedCity) ? 'Bereits gespeichert' : 'Zur Liste hinzufügen'">
+              <svg v-if="isCitySaved(lastSearchedCity)" class="lucide-icon" width="17" height="17" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <svg v-else class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14" />
+                <path d="M12 5v14" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div class="menu-separator"></div>
 
-        <!-- Gespeicherte Städte Liste -->
-        <div class="saved-cities-container">
-          <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
+        <!-- STÄDTELISTE: Ganz oben die Standortstadt, darunter gespeicherte Städte -->
+        <div class="menu-section">
+          <div class="menu-section-header">
+            <span class="menu-section-label">Meine Städte</span>
+            <button v-if="savedCities.length > 0" class="edit-toggle-btn" @click="isEditingSaved = !isEditingSaved">
+              <svg v-if="isEditingSaved" class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <svg v-else class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path
+                  d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+              </svg>
+              <span>{{ isEditingSaved ? 'Fertig' : 'Bearbeiten' }}</span>
+            </button>
+          </div>
 
-          <div v-for="(city, index) in savedCities" :key="index" class="menu-city-row" @click="selectSavedCity(city)">
-            <span class="city-name">{{ city.name }}</span>
-
-            <!-- Dezentes 3-Punkt-Menü -->
-            <div class="dropdown-wrapper" @click.stop>
-              <button class="dots-btn" @click="activeMenuIndex = activeMenuIndex === index ? null : index">⋮</button>
-              <div v-if="activeMenuIndex === index" class="dropdown-popup">
-                <button @click="removeSavedCity(index, $event)">Löschen</button>
+          <div class="saved-cities-container">
+            <!-- Standortstadt (immer ganz oben in der Liste mit Lucide GPS-Icon) -->
+            <div v-if="currentLocation" class="menu-city-row location-city-row"
+              :class="{ 'is-active': selectedCity?.isCurrentLocation }" @click="selectLocationCity">
+              <div class="city-row-content">
+                <svg class="lucide-icon gps-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="2" x2="5" y1="12" y2="12" />
+                  <line x1="19" x2="22" y1="12" y2="12" />
+                  <line x1="12" x2="12" y1="2" y2="5" />
+                  <line x1="12" x2="12" y1="19" y2="22" />
+                  <circle cx="12" cy="12" r="7" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span class="city-name">{{ currentLocation.name }}</span>
               </div>
+              <button class="action-icon-btn" :class="{ 'is-saved': isCitySaved(currentLocation) }"
+                :disabled="isCitySaved(currentLocation)"
+                @click="addCityToSaved(currentLocation, $event)"
+                :title="isCitySaved(currentLocation) ? 'Bereits gespeichert' : 'Zur Liste hinzufügen'">
+                <svg v-if="isCitySaved(currentLocation)" class="lucide-icon" width="17" height="17" viewBox="0 0 24 24"
+                  fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <svg v-else class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12h14" />
+                  <path d="M12 5v14" />
+                </svg>
+              </button>
+            </div>
+
+            <!-- Gespeicherte Städte darunter -->
+            <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
+
+            <div v-for="(city, index) in savedCities" :key="getCityKey(city)" class="menu-city-row"
+              :class="{
+                'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, city),
+                'is-editing': isEditingSaved
+              }"
+              @click="selectSavedCity(city)">
+              <div class="city-row-content">
+                <span class="city-name">{{ city.name }}</span>
+              </div>
+
+              <!-- Löschen-Button erscheint sauber im Bearbeiten-Modus (Variante B) -->
+              <button v-if="isEditingSaved" class="delete-city-btn" @click="removeSavedCity(index, $event)"
+                title="Stadt löschen" aria-label="Stadt löschen">
+                <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 6h18" />
+                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                  <line x1="10" x2="10" y1="11" y2="17" />
+                  <line x1="14" x2="14" y1="11" y2="17" />
+                </svg>
+              </button>
             </div>
           </div>
         </div>
@@ -1211,7 +1511,34 @@ const dailyData = computed(() => {
       </div>
 
     </div>
+    <!-- DEZENTER FOOTER: Aktualisierungszeit & Alle-Städte-Refresh -->
+    <div v-if="weather" class="app-footer">
+      <span class="last-updated-text">
+        <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
+      </span>
+      <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }"
+        :disabled="isRefreshingWeather" @click="refreshAllCitiesWeather"
+        title="Wetterdaten aller Städte aktualisieren" aria-label="Alle Wetterdaten aktualisieren">
+        <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+          <path d="M21 3v5h-5" />
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+          <path d="M8 16H3v5" />
+        </svg>
+      </button>
+    </div>
 
+    <!-- DEZENTES POPUP-BADGE (TOAST) -->
+    <div v-if="statusToast" class="status-toast" :class="statusToast.type" @click="dismissToast">
+      <svg class="lucide-icon toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" x2="12" y1="8" y2="12" />
+        <line x1="12" x2="12.01" y1="16" y2="16" />
+      </svg>
+      <span>{{ statusToast.message }}</span>
+    </div>
 
 
   </div>
@@ -1396,146 +1723,50 @@ const dailyData = computed(() => {
   border-bottom: 1px solid #e2e8f0;
 }
 
-/* =========================================================
-   SUCHE & MENÜ (Lightmode)
-   ========================================================= */
-.search-container {
-  position: relative;
-  width: 100%;
-}
-
-.search-row {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-}
-
-.city-search {
-  flex: 1;
-  width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  box-sizing: border-box;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background-color: #ffffff;
-  color: #1e293b;
-  font-size: 1rem;
-  outline: none;
-  transition: border-color 0.2s, background-color 0.2s, color 0.2s, box-shadow 0.2s;
-}
-
-.city-search::placeholder {
-  color: #94a3b8;
-}
-
-.city-search:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
-}
-
-.search-results {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  right: 0;
-  z-index: 1000;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
-}
-
-.search-result {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  cursor: pointer;
-  border-bottom: 1px solid #f1f5f9;
-  transition: background-color 0.15s, color 0.15s;
-}
-
-.search-result:last-child {
-  border-bottom: none;
-}
-
-.search-result:hover {
-  background: #f8fafc;
-}
-
-.search-result strong {
-  color: #1e293b;
-}
-
-.search-result span {
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
-.location-button {
-  width: 42px;
-  height: 40px;
+.lucide-icon {
+  display: block;
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #334155;
-  font-size: 1.1rem;
-  cursor: pointer;
-  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.1s;
-}
-
-.location-button:hover {
-  background: #f8fafc;
-  border-color: #3b82f6;
-}
-
-.location-button:active {
-  transform: scale(0.95);
 }
 
 .app-top-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 4px 4px;
+  gap: 10px;
+  padding: 6px 4px;
 }
 
 .menu-icon-btn {
-  background: none;
-  border: none;
-  font-size: 1.5rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #1e293b;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  color: inherit;
-  padding: 4px 2px;
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+  transition: background-color 0.15s, border-color 0.15s;
 }
 
 .menu-icon-btn:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
-.current-bar-title {
+.current-bar-title h2 {
+  margin: 0;
   font-size: 1.3rem;
   font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
-/* Overlay & Slide-In Animation von links */
+/* Overlay & Slide-In */
 .side-menu-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.4);
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
   z-index: 3000;
   display: flex;
   justify-content: flex-start;
@@ -1547,12 +1778,12 @@ const dailyData = computed(() => {
 }
 
 .side-menu {
-  width: 85%;
+  width: 86%;
   max-width: 340px;
   height: 100%;
-  background: #ffffff;
-  box-shadow: 4px 0 20px rgba(0, 0, 0, 0.15);
-  padding: 20px 15px;
+  background: #f8fafc;
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.14);
+  padding: 18px 14px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -1566,13 +1797,13 @@ const dailyData = computed(() => {
 }
 
 @keyframes fadeInOverlay {
-  from { background: rgba(0, 0, 0, 0); }
-  to { background: rgba(0, 0, 0, 0.4); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes fadeOutOverlay {
-  from { background: rgba(0, 0, 0, 0.4); }
-  to { background: rgba(0, 0, 0, 0); }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @keyframes slideInLeft {
@@ -1585,46 +1816,227 @@ const dailyData = computed(() => {
   to { transform: translateX(-100%); }
 }
 
+.side-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.side-menu-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.close-menu-btn {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.close-menu-btn:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+/* Suche */
+.search-container {
+  position: relative;
+  width: 100%;
+}
+
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-leading-icon {
+  position: absolute;
+  left: 11px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.city-search {
+  width: 100%;
+  height: 42px;
+  padding: 0 34px 0 34px;
+  box-sizing: border-box;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-size: 0.95rem;
+  outline: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.city-search::placeholder {
+  color: #94a3b8;
+}
+
+.city-search:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 8px;
+  background: none;
+  border: none;
+  color: #94a3b8;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  color: #1e293b;
+  background: #f1f5f9;
+}
+
+.search-results {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
+}
+
+.search-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid #f1f5f9;
+  transition: background-color 0.15s;
+}
+
+.search-result:last-child {
+  border-bottom: none;
+}
+
+.search-result:hover {
+  background: #f8fafc;
+}
+
+.search-result strong {
+  color: #1e293b;
+  font-size: 0.92rem;
+}
+
+.search-result span {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+/* Sektionen & Städte-Karten im Menü */
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.searched-section {
+  padding-top: 2px;
+}
+
+.menu-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.menu-section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #64748b;
+}
+
+.edit-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  color: #0284c7;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 6px;
+  transition: background-color 0.15s;
+}
+
+.edit-toggle-btn:hover {
+  background: #e0f2fe;
+}
+
 .menu-separator {
   height: 1px;
   background-color: #e2e8f0;
   width: 100%;
-  margin: 4px 0;
+  margin: 2px 0;
 }
 
-.add-quick-btn {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  color: #334155;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-weight: bold;
-  cursor: pointer;
+.saved-cities-container {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.add-quick-btn:hover {
-  background: #3b82f6;
-  color: white;
-  border-color: #3b82f6;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 24px;
 }
 
 .menu-city-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 10px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 11px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background 0.15s;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: background-color 0.15s, border-color 0.15s, transform 0.1s;
 }
 
 .menu-city-row:hover {
-  background: #f8fafc;
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.menu-city-row.is-active {
+  background: #f0f9ff;
+  border-color: #7dd3fc;
+}
+
+.menu-city-row.is-editing {
+  cursor: default;
 }
 
 .city-row-content {
@@ -1632,69 +2044,159 @@ const dailyData = computed(() => {
   align-items: center;
   gap: 8px;
   flex: 1;
+  min-width: 0;
+}
+
+.gps-icon {
+  color: #0284c7;
 }
 
 .city-name {
   font-weight: 600;
   color: #1e293b;
-  font-size: 0.95rem;
+  font-size: 0.94rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.saved-cities-container {
+.action-icon-btn {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  cursor: pointer;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  padding-bottom: 30px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.action-icon-btn:hover:not(:disabled) {
+  background: #3b82f6;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+.action-icon-btn.is-saved {
+  background: #e0f2fe;
+  border-color: #bae6fd;
+  color: #0284c7;
+  cursor: default;
+}
+
+.delete-city-btn {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #ef4444;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.delete-city-btn:hover {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
 }
 
 .no-cities-hint {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   color: #94a3b8;
   text-align: center;
-  padding: 10px;
+  padding: 12px 8px;
   font-style: italic;
 }
 
-.dropdown-wrapper {
-  position: relative;
-}
-
-.dots-btn {
-  background: none;
-  border: none;
-  font-size: 1.2rem;
-  cursor: pointer;
+/* Footer: Zuletzt aktualisiert + Refresh-Icon */
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 4px 18px;
   color: #64748b;
-  padding: 0 8px;
+  font-size: 0.78rem;
 }
 
-.dropdown-popup {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  background: white;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 6px;
-  z-index: 3100;
-  overflow: hidden;
-}
-
-.dropdown-popup button {
+.refresh-weather-btn {
   background: none;
-  border: none;
-  padding: 8px 16px;
-  text-align: left;
-  width: 100%;
+  border: 1px solid transparent;
+  color: #64748b;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  font-size: 0.85rem;
-  color: #ef4444;
-  font-weight: 600;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.dropdown-popup button:hover {
-  background: #fef2f2;
+.refresh-weather-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.refresh-weather-btn.spinning .lucide-icon {
+  animation: spinRefresh 0.8s linear infinite;
+}
+
+@keyframes spinRefresh {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Dezentes Popup-Badge (Toast) */
+.status-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 0.84rem;
+  font-weight: 500;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  animation: toastSlideUp 0.2s ease forwards;
+}
+
+.status-toast.warning {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.toast-icon {
+  flex-shrink: 0;
+}
+
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .badge-wrapper {
@@ -1783,10 +2285,44 @@ const dailyData = computed(() => {
     border-bottom-color: #374151;
   }
 
+.menu-icon-btn {
+    background: #111827;
+    border-color: #1f2937;
+    color: #f3f4f6;
+  }
+
+  .menu-icon-btn:hover {
+    background: #1f2937;
+    border-color: #374151;
+  }
+
+  .side-menu {
+    background: #0f172a;
+  }
+
+  .side-menu-title {
+    color: #f3f4f6;
+  }
+
+  .close-menu-btn {
+    background: #111827;
+    border-color: #1f2937;
+    color: #9ca3af;
+  }
+
+  .close-menu-btn:hover {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+
+  .search-leading-icon {
+    color: #6b7280;
+  }
+
   .city-search {
     background-color: #111827;
     color: #f3f4f6;
-    border-color: #374151;
+    border-color: #1f2937;
   }
 
   .city-search::placeholder {
@@ -1795,13 +2331,18 @@ const dailyData = computed(() => {
 
   .city-search:focus {
     border-color: #60a5fa;
-    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.15);
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18);
+  }
+
+  .search-clear-btn:hover {
+    color: #f3f4f6;
+    background: #1f2937;
   }
 
   .search-results {
     background: #111827;
-    border-color: #374151;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    border-color: #1f2937;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
   }
 
   .search-result {
@@ -1820,56 +2361,102 @@ const dailyData = computed(() => {
     color: #9ca3af;
   }
 
-  .location-button {
-    background: #111827;
-    color: #e5e7eb;
-    border-color: #374151;
+  .menu-section-label {
+    color: #9ca3af;
   }
 
-  .location-button:hover {
-    background: #1f2937;
-    border-color: #60a5fa;
+  .edit-toggle-btn {
+    color: #38bdf8;
   }
 
-  /* Menü & Dropdowns im Darkmode */
-  .side-menu {
-    background: #111827 !important;
+  .edit-toggle-btn:hover {
+    background: rgba(56, 189, 248, 0.14);
   }
 
   .menu-separator {
-    background-color: #374151;
+    background-color: #1f2937;
+  }
+
+  .menu-city-row {
+    background: #111827;
+    border-color: #1f2937;
+  }
+
+  .menu-city-row:hover {
+    background: #182235;
+    border-color: #374151;
+  }
+
+  .menu-city-row.is-active {
+    background: #0c233a;
+    border-color: #0284c7;
+  }
+
+  .gps-icon {
+    color: #38bdf8;
   }
 
   .city-name {
     color: #f3f4f6;
   }
 
-  .menu-city-row:hover {
-    background: #1f2937;
-  }
-
-  .add-quick-btn {
+  .action-icon-btn {
     background: #1f2937;
     border-color: #374151;
-    color: #9ca3af;
+    color: #d1d5db;
   }
 
-  .add-quick-btn:hover {
+  .action-icon-btn:hover:not(:disabled) {
     background: #3b82f6;
-    color: white;
+    color: #ffffff;
+    border-color: #3b82f6;
   }
 
-  .dropdown-popup {
-    background: #1f2937 !important;
-    border-color: #374151 !important;
+  .action-icon-btn.is-saved {
+    background: #082f49;
+    border-color: #0369a1;
+    color: #38bdf8;
   }
 
-  .dropdown-popup button {
+  .delete-city-btn {
+    background: rgba(239, 68, 68, 0.12);
+    border-color: rgba(239, 68, 68, 0.35);
     color: #f87171;
   }
 
-  .dropdown-popup button:hover {
-    background: #374151 !important;
+  .delete-city-btn:hover {
+    background: #ef4444;
+    color: #ffffff;
+    border-color: #ef4444;
+  }
+
+  .no-cities-hint {
+    color: #6b7280;
+  }
+
+  .app-footer {
+    color: #9ca3af;
+  }
+
+  .refresh-weather-btn {
+    color: #9ca3af;
+  }
+
+  .refresh-weather-btn:hover:not(:disabled) {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+
+  .status-toast {
+    background: #1f2937;
+    color: #f3f4f6;
+    border: 1px solid #374151;
+  }
+
+  .status-toast.warning {
+    background: #292011;
+    color: #fcd34d;
+    border-color: #78350f;
   }
 
   .day-badge {
