@@ -27,50 +27,6 @@ const hasResolvedGpsThisSession = ref(false)
 const geoPermissionState = ref(localStorage.getItem('weather_loc_permission') || 'prompt')
 const supportsGeolocationElement = typeof window !== 'undefined' && 'HTMLGeolocationElement' in window
 
-
-// Theme-Status: 'system' | 'dark' | 'light'
-const themeMode = ref(localStorage.getItem('weather_theme_mode') || 'system')
-
-// Theme auf das HTML-Element anwenden (fügt Klasse 'dark' hinzu oder entfernt sie)
-const applyTheme = () => {
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-  const isDark = themeMode.value === 'system' ? prefersDark : themeMode.value === 'dark'
-
-  if (isDark) {
-    document.documentElement.classList.add('dark')
-  } else {
-    document.documentElement.classList.remove('dark')
-  }
-}
-
-// Durchklicken: system -> dark -> light -> system
-const cycleTheme = () => {
-  if (themeMode.value === 'system') {
-    themeMode.value = 'dark'
-  } else if (themeMode.value === 'dark') {
-    themeMode.value = 'light'
-  } else {
-    themeMode.value = 'system'
-  }
-  localStorage.setItem('weather_theme_mode', themeMode.value)
-  applyTheme()
-}
-
-// Tooltip-Text für den Hover-Effekt
-const themeTooltip = computed(() => {
-  if (themeMode.value === 'system') return 'Design: Automatisch (System) – Klick für Dunkel'
-  if (themeMode.value === 'dark') return 'Design: Dunkel – Klick für Hell'
-  return 'Design: Hell – Klick für Automatisch (System)'
-})
-
-// OS-Wechsel live mitbekommen, falls 'system' aktiv ist
-if (typeof window !== 'undefined') {
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if (themeMode.value === 'system') applyTheme()
-  })
-  applyTheme()
-}
-
 // Dezentes Popup-Badge (Toast) statt alert()
 const statusToast = ref(null)
 let toastTimer = null
@@ -86,6 +42,54 @@ const showToast = (message, type = 'info', duration = 4000, showGeoRecovery = fa
 const dismissToast = () => {
   clearTimeout(toastTimer)
   statusToast.value = null
+}
+
+// --- THEME-VERWALTUNG (System / Hell / Dunkel) ---
+const themeMode = ref(localStorage.getItem('weather_theme_mode') || 'system')
+const systemPrefersDark = ref(
+  typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+)
+
+const themeTitles = {
+  system: 'Design: Automatisch (System)',
+  light: 'Design: Hell',
+  dark: 'Design: Dunkel'
+}
+
+// Berechnet reaktiv den aktiven Zustand
+const isDarkMode = computed(() => {
+  if (themeMode.value === 'dark') return true
+  if (themeMode.value === 'light') return false
+  return systemPrefersDark.value
+})
+
+const applyTheme = () => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('dark', isDarkMode.value)
+  }
+}
+
+// Durchklicken: System -> Hell -> Dunkel -> System ...
+const cycleTheme = () => {
+  if (themeMode.value === 'system') {
+    themeMode.value = 'light'
+  } else if (themeMode.value === 'light') {
+    themeMode.value = 'dark'
+  } else {
+    themeMode.value = 'system'
+  }
+  localStorage.setItem('weather_theme_mode', themeMode.value)
+  applyTheme()
+}
+
+// Systemwechsel live mitverfolgen
+if (typeof window !== 'undefined') {
+  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  mediaQuery.addEventListener('change', (e) => {
+    systemPrefersDark.value = e.matches
+    applyTheme()
+  })
+  applyTheme()
 }
 
 // Hilfsfunktionen für Stadt-Vergleich & Cache-Schlüssel
@@ -739,11 +743,11 @@ const getWeatherIcon = (wmoCode, isDay, precipitation = 0, cloudCover = 50) => {
     } else {
       iconName = isDay === 1 ? 'overcast-day-fog' : 'overcast-night-fog';
     }
-  }
+  } 
   // 2. GEWITTER-BEHANDLUNG (WMO 95, 96, 97, 99)
   else if ([95, 96, 97, 99].includes(wmoCode)) {
     const hasRain = precipitation > 0;
-
+    
     if (hasRain) {
       if (precipitation < 1.0) {
         iconName = isDay === 1 ? 'thunderstorms-mostly-clear-day-drizzle' : 'thunderstorms-mostly-clear-night-drizzle';
@@ -761,7 +765,7 @@ const getWeatherIcon = (wmoCode, isDay, precipitation = 0, cloudCover = 50) => {
         iconName = isDay === 1 ? 'thunderstorms-overcast-day' : 'thunderstorms-overcast-night';
       }
     }
-  }
+  } 
   // 3. STANDARD- ODER REGEN-/SCHNEE-BEHANDLUNG
   else {
     const icon = meteoconIcons[wmoCode];
@@ -1175,7 +1179,7 @@ const hourlyData = computed(() => {
     let dayLabel = "";
     if (datePart !== lastSeenDay) {
       lastSeenDay = datePart;
-
+      
       const todayStr = currentLocalTime.slice(0, 10);
       const tomorrowStr = new Date(new Date(todayStr).setDate(new Date(todayStr).getDate() + 1)).toISOString().slice(0, 10);
 
@@ -1277,7 +1281,7 @@ const dailyData = computed(() => {
   return daily.time.slice(0, 7).map((date, dayIndex) => {
     const sunrise = daily.sunrise[dayIndex];
     const sunset = daily.sunset[dayIndex];
-    const nextSunrise = daily.sunrise[dayIndex + 1] ||
+    const nextSunrise = daily.sunrise[dayIndex + 1] || 
       new Date(new Date(sunrise).getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16);
 
     const dayIndices = [];
@@ -1294,7 +1298,7 @@ const dailyData = computed(() => {
 
     const dayRain = dayIndices.reduce((sum, idx) => sum + (hourly.precipitation[idx] || 0), 0);
     const nightRain = nightIndices.reduce((sum, idx) => sum + (hourly.precipitation[idx] || 0), 0);
-
+    
     const totalPeriodRain = Math.round((dayRain + nightRain) * 10) / 10;
 
     const dayIcon = getPeriodWeatherIcon(dayIndices, 1);
@@ -1320,7 +1324,7 @@ const dailyData = computed(() => {
 </script>
 
 <template>
-  <div class="weather-app">
+  <div class="weather-app" :class="{ dark: isDarkMode }">
 
     <!-- OBERE LEISTE: Lucide Menü-Icon und aktueller Stadtname -->
     <div class="app-top-bar">
@@ -1335,20 +1339,18 @@ const dailyData = computed(() => {
       <div class="current-bar-title">
         <h2 style="font-weight: bold;">{{ selectedCity?.name || 'Lade...' }}</h2>
         <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
-          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-          <path
-            d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+          <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
           <path d="m2 2 20 20" />
           <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
           <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
         </svg>
-        <svg v-else-if="selectedCity?.isCurrentLocation" class="lucide-icon title-pin-icon" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-          aria-hidden="true">
-          <path
-            d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+        <svg v-else-if="selectedCity?.isCurrentLocation"
+          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
           <circle cx="12" cy="10" r="3" />
         </svg>
       </div>
@@ -1410,8 +1412,8 @@ const dailyData = computed(() => {
             </div>
             <button v-if="!isCitySaved(lastSearchedCity)" class="action-icon-btn"
               @click="addCityToSaved(lastSearchedCity, $event)" title="Zur Liste hinzufügen">
-              <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14" />
                 <path d="M12 5v14" />
               </svg>
@@ -1448,16 +1450,14 @@ const dailyData = computed(() => {
                   fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
                   aria-hidden="true">
                   <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-                  <path
-                    d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+                  <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
                   <path d="m2 2 20 20" />
                   <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
                   <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
                 </svg>
                 <svg v-else class="lucide-icon menu-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path
-                    d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                  <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
                 <span class="city-name">{{ currentLocation.name }}</span>
@@ -1466,10 +1466,12 @@ const dailyData = computed(() => {
             <!-- Gespeicherte Städte darunter -->
             <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
 
-            <div v-for="(city, index) in savedCities" :key="getCityKey(city)" class="menu-city-row" :class="{
-              'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, city),
-              'is-editing': isEditingSaved
-            }" @click="selectSavedCity(city)">
+            <div v-for="(city, index) in savedCities" :key="getCityKey(city)" class="menu-city-row"
+              :class="{
+                'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, city),
+                'is-editing': isEditingSaved
+              }"
+              @click="selectSavedCity(city)">
               <div class="city-row-content">
                 <span class="city-name">{{ city.name }}</span>
               </div>
@@ -1494,7 +1496,7 @@ const dailyData = computed(() => {
     </div>
 
     <div v-if="weather && hourlyData.length > 0" class="current-weather-card">
-
+      
       <div class="current-details">
         <span class="current-temp" style="font-weight: bold;">
           <img :src="hourlyData[0].icon" alt=" " class="current-icon"
@@ -1507,7 +1509,7 @@ const dailyData = computed(() => {
       </div>
       <br>
       <span class="current-apparent-temperature">Gefühlt wie {{ Math.round(weather.current.apparent_temperature)
-        }}{{
+      }}{{
           weather.hourly_units.temperature_2m }}</span>
     </div>
     <h2 class="forecast-title">48-Stunden-Vorhersage</h2>
@@ -1522,7 +1524,7 @@ const dailyData = computed(() => {
           </div>
           <span class="time">{{ hour.time }}</span>
           <img :src="hour.icon" alt="Wetter Icon"
-            style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
+          style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
           <span class="temperature-box">
             <img :src="thermoIconUrl" alt=" " class="thermo-icon" />
             {{ hour.temp }}{{ weather.hourly_units.temperature_2m }}
@@ -1591,46 +1593,14 @@ const dailyData = computed(() => {
       </div>
 
     </div>
-    <!-- DEZENTER FOOTER: Aktualisierungszeit, Theme-Toggle & Refresh -->
+    <!-- DEZENTER FOOTER: Aktualisierungszeit & Theme-Toggle rechts -->
     <div v-if="weather" class="app-footer">
-      <span class="last-updated-text">
-        <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
-      </span>
-
-      <div class="footer-actions">
-        <!-- DEZENTER THEME-TOGGLE BUTTON -->
-        <button class="footer-icon-btn" @click="cycleTheme" :title="themeTooltip" :aria-label="themeTooltip">
-          <!-- 1. System / Automatisch (Monitor) -->
-          <svg v-if="themeMode === 'system'" class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect width="20" height="14" x="2" y="3" rx="2" />
-            <line x1="8" x2="16" y1="21" y2="21" />
-            <line x1="12" x2="12" y1="17" y2="21" />
-          </svg>
-
-          <!-- 2. Dunkelmodus (Mond) -->
-          <svg v-else-if="themeMode === 'dark'" class="lucide-icon" width="16" height="16" viewBox="0 0 24 24"
-            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-          </svg>
-
-          <!-- 3. Hellmodus (Sonne) -->
-          <svg v-else class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2" />
-            <path d="M12 20v2" />
-            <path d="m4.93 4.93 1.41 1.41" />
-            <path d="m17.66 17.66 1.41 1.41" />
-            <path d="M2 12h2" />
-            <path d="M20 12h2" />
-            <path d="m6.34 17.66-1.41 1.41" />
-            <path d="m19.07 4.93-1.41 1.41" />
-          </svg>
-        </button>
-
-        <!-- REFRESH BUTTON (bereits vorhanden) -->
-        <button class="footer-icon-btn refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }"
+      <!-- Zentrierter Bereich -->
+      <div class="footer-center">
+        <span class="last-updated-text">
+          <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
+        </span>
+        <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }"
           :disabled="isRefreshingWeather" @click="refreshAllCitiesWeather"
           title="Wetterdaten aller Städte aktualisieren" aria-label="Alle Wetterdaten aktualisieren">
           <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1642,6 +1612,30 @@ const dailyData = computed(() => {
           </svg>
         </button>
       </div>
+
+      <!-- Rechts in der Ecke: Durchklickbarer Theme-Button -->
+      <button class="theme-toggle-btn" @click="cycleTheme" :title="themeTitles[themeMode]" :aria-label="themeTitles[themeMode]">
+        <!-- 1. System-Icon (Monitor) -->
+        <svg v-if="themeMode === 'system'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="20" height="14" x="2" y="3" rx="2" />
+          <line x1="8" x2="16" y1="21" y2="21" />
+          <line x1="12" x2="12" y1="17" y2="21" />
+        </svg>
+
+        <!-- 2. Helles Icon (Sonne) -->
+        <svg v-else-if="themeMode === 'light'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2" /><path d="M12 20v2" />
+          <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
+          <path d="M2 12h2" /><path d="M20 12h2" />
+          <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+        </svg>
+
+        <!-- 3. Dunkles Icon (Mond) -->
+        <svg v-else class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      </button>
     </div>
 
     <!-- DEZENTES POPUP-BADGE (TOAST) -->
@@ -1924,43 +1918,23 @@ const dailyData = computed(() => {
 }
 
 @keyframes fadeInOverlay {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes fadeOutOverlay {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0;
-  }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @keyframes slideInLeft {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(0);
-  }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
 }
 
 @keyframes slideOutLeft {
-  from {
-    transform: translateX(0);
-  }
-
-  to {
-    transform: translateX(-100%);
-  }
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
 }
 
 .side-menu-header {
@@ -2270,25 +2244,49 @@ const dailyData = computed(() => {
   font-style: italic;
 }
 
-/* Footer: Zuletzt aktualisiert + Refresh-Icon */
+/* Footer mit zentriertem Status & Button rechts in der Ecke */
 .app-footer {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 6px 4px 18px;
+  padding: 6px 6px 18px;
   color: #64748b;
   font-size: 0.78rem;
 }
 
-.footer-actions {
+.footer-center {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
-/* Beide Buttons teilen sich das gleiche dezente Aussehen */
-.footer-icon-btn {
+/* Der Theme-Button: Rechts platziert, dezent umrandet & runder */
+.theme-toggle-btn {
+  position: absolute;
+  right: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: all 0.15s ease;
+}
+
+.theme-toggle-btn:hover {
+  background: #f8fafc;
+  color: #0284c7;
+  border-color: #cbd5e1;
+  transform: translateY(-1px);
+}
+
+.refresh-weather-btn {
   background: none;
   border: 1px solid transparent;
   color: #64748b;
@@ -2302,7 +2300,7 @@ const dailyData = computed(() => {
   transition: background-color 0.15s, color 0.15s;
 }
 
-.footer-icon-btn:hover:not(:disabled) {
+.refresh-weather-btn:hover:not(:disabled) {
   background: #f1f5f9;
   color: #1e293b;
 }
@@ -2312,13 +2310,8 @@ const dailyData = computed(() => {
 }
 
 @keyframes spinRefresh {
-  from {
-    transform: rotate(0deg);
-  }
-
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 /* Dezentes Popup-Badge (Toast) */
@@ -2375,15 +2368,9 @@ const dailyData = computed(() => {
 }
 
 @keyframes toastFadeIn {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-
 .badge-wrapper {
   height: 10px;
   display: flex;
@@ -2404,321 +2391,318 @@ const dailyData = computed(() => {
   line-height: 1.2;
 }
 
+
 /* =========================================================
-   DARKMODE (Gesteuert über die Klasse .dark am <html>)
+   DARKMODE (Gesteuert über .weather-app.dark)
    ========================================================= */
-:global(html.dark) {
+
+/* Body-Hintergrund global setzen */
+:global(html.dark body) {
   background-color: #1c1e22;
   color: #f4f4f5;
+}
 
-  body {
-    background-color: #1c1e22;
-    color: #f4f4f5;
-  }
+/* Alle Styles für die Weather-App */
+.weather-app.dark {
+  color: #f4f4f5;
+}
 
-  .weather-app {
-    color: #f4f4f5;
-  }
+.weather-app.dark .hour-box {
+  background: #272a30;
+  border-color: #3f444e;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
+}
 
-  .hour-box {
-    background: #272a30;
-    border-color: #3f444e;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
-  }
+.weather-app.dark .hour-box:hover {
+  background: #30343b;
+  box-shadow: 0 10px 18px rgba(0, 0, 0, 0.3);
+}
 
-  .hour-box:hover {
-    background: #30343b;
-    box-shadow: 0 10px 18px rgba(0, 0, 0, 0.3);
-  }
+.weather-app.dark .time {
+  color: #d4d4d8;
+}
 
-  .time {
-    color: #d4d4d8;
-  }
+.weather-app.dark .temperature-box {
+  color: #f4f4f5;
+}
 
-  .temperature-box {
-    color: #f4f4f5;
-  }
+.weather-app.dark .prob-box {
+  color: #60a5fa;
+}
 
-  .prob-box {
-    color: #60a5fa;
-  }
+.weather-app.dark .sunrise {
+  background: linear-gradient(180deg, #3b331e 0%, #2e2818 100%);
+  border-color: #6b5b2b;
+}
 
-  .sunrise {
-    background: linear-gradient(180deg, #3b331e 0%, #2e2818 100%);
-    border-color: #6b5b2b;
-  }
+.weather-app.dark .sunset {
+  background: linear-gradient(180deg, #3d2c23 0%, #30221b 100%);
+  border-color: #7c4d34;
+}
 
-  .sunset {
-    background: linear-gradient(180deg, #3d2c23 0%, #30221b 100%);
-    border-color: #7c4d34;
-  }
+.weather-app.dark .sunrise .sun-label {
+  color: #fbbf24;
+}
 
-  .sunrise .sun-label {
-    color: #fbbf24;
-  }
+.weather-app.dark .sunset .sun-label {
+  color: #fb923c;
+}
 
-  .sunset .sun-label {
-    color: #fb923c;
-  }
+.weather-app.dark .current-weather,
+.weather-app.dark .current-apparent-temperature {
+  color: #d4d4d8;
+}
 
-  .current-weather,
-  .current-apparent-temperature {
-    color: #d4d4d8;
-  }
+.weather-app.dark .temp-max {
+  color: #f4f4f5;
+}
 
-  .temp-max {
-    color: #f4f4f5;
-  }
+.weather-app.dark .temp-separator {
+  color: #71717a;
+}
 
-  .temp-separator {
-    color: #71717a;
-  }
+.weather-app.dark .temp-min {
+  color: #d4d4d8;
+}
 
-  .temp-min {
-    color: #d4d4d8;
-  }
+.weather-app.dark .forecast-title {
+  color: #f4f4f5;
+  border-bottom-color: #3f444e;
+}
 
-  .forecast-title {
-    color: #f4f4f5;
-    border-bottom-color: #3f444e;
-  }
+.weather-app.dark .menu-icon-btn {
+  background: #272a30;
+  border-color: #3f444e;
+  color: #f4f4f5;
+}
 
-  .menu-icon-btn {
-    background: #272a30;
-    border-color: #3f444e;
-    color: #f4f4f5;
-  }
+.weather-app.dark .menu-icon-btn:hover {
+  background: #30343b;
+  border-color: #525866;
+}
 
-  .menu-icon-btn:hover {
-    background: #30343b;
-    border-color: #525866;
-  }
+.weather-app.dark .side-menu {
+  background: #1c1e22;
+}
 
-  .side-menu {
-    background: #1c1e22;
-  }
+.weather-app.dark .side-menu-title {
+  color: #f4f4f5;
+}
 
-  .side-menu-title {
-    color: #f4f4f5;
-  }
+.weather-app.dark .close-menu-btn {
+  background: #272a30;
+  border-color: #3f444e;
+  color: #d4d4d8;
+}
 
-  .close-menu-btn {
-    background: #272a30;
-    border-color: #3f444e;
-    color: #d4d4d8;
-  }
+.weather-app.dark .close-menu-btn:hover {
+  background: #30343b;
+  color: #f4f4f5;
+}
 
-  .close-menu-btn:hover {
-    background: #30343b;
-    color: #f4f4f5;
-  }
+.weather-app.dark .search-leading-icon {
+  color: #a1a1aa;
+}
 
-  .search-leading-icon {
-    color: #a1a1aa;
-  }
+.weather-app.dark .city-search {
+  background-color: #272a30;
+  color: #f4f4f5;
+  border-color: #3f444e;
+}
 
-  .city-search {
-    background-color: #272a30;
-    color: #f4f4f5;
-    border-color: #3f444e;
-  }
+.weather-app.dark .city-search::placeholder {
+  color: #a1a1aa;
+}
 
-  .city-search::placeholder {
-    color: #a1a1aa;
-  }
+.weather-app.dark .city-search:focus {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.22);
+}
 
-  .city-search:focus {
-    border-color: #60a5fa;
-    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.22);
-  }
+.weather-app.dark .search-clear-btn {
+  color: #a1a1aa;
+}
 
-  .search-clear-btn {
-    color: #a1a1aa;
-  }
+.weather-app.dark .search-clear-btn:hover {
+  color: #f4f4f5;
+  background: #30343b;
+}
 
-  .search-clear-btn:hover {
-    color: #f4f4f5;
-    background: #30343b;
-  }
+.weather-app.dark .search-results {
+  background: #272a30;
+  border-color: #3f444e;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
 
-  .search-results {
-    background: #272a30;
-    border-color: #3f444e;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-  }
+.weather-app.dark .search-result {
+  border-bottom-color: #3f444e;
+}
 
-  .search-result {
-    border-bottom-color: #3f444e;
-  }
+.weather-app.dark .search-result:hover {
+  background: #30343b;
+}
 
-  .search-result:hover {
-    background: #30343b;
-  }
+.weather-app.dark .search-result strong {
+  color: #f4f4f5;
+}
 
-  .search-result strong {
-    color: #f4f4f5;
-  }
+.weather-app.dark .search-result span {
+  color: #d4d4d8;
+}
 
-  .search-result span {
-    color: #d4d4d8;
-  }
+.weather-app.dark .menu-section-label {
+  color: #d4d4d8;
+}
 
-  .menu-section-label {
-    color: #d4d4d8;
-  }
+.weather-app.dark .edit-toggle-btn {
+  color: #60a5fa;
+}
 
-  .edit-toggle-btn {
-    color: #60a5fa;
-  }
+.weather-app.dark .edit-toggle-btn:hover {
+  background: rgba(96, 165, 250, 0.16);
+}
 
-  .edit-toggle-btn:hover {
-    background: rgba(96, 165, 250, 0.16);
-  }
+.weather-app.dark .menu-separator {
+  background-color: #3f444e;
+}
 
-  .menu-separator {
-    background-color: #3f444e;
-  }
+.weather-app.dark .menu-city-row {
+  background: #272a30;
+  border-color: #3f444e;
+}
 
-  .menu-city-row {
-    background: #272a30;
-    border-color: #3f444e;
-  }
+.weather-app.dark .menu-city-row:hover {
+  background: #30343b;
+  border-color: #525866;
+}
 
-  .menu-city-row:hover {
-    background: #30343b;
-    border-color: #525866;
-  }
+.weather-app.dark .menu-city-row.is-active {
+  background: #263347;
+  border-color: #60a5fa;
+}
 
-  .menu-city-row.is-active {
-    background: #263347;
-    border-color: #60a5fa;
-  }
+.weather-app.dark .city-row-content {
+  color: #f4f4f5;
+}
 
-  .city-row-content {
-    color: #f4f4f5;
-  }
+.weather-app.dark .city-name {
+  color: #f4f4f5;
+}
 
-  .city-name {
-    color: #f4f4f5;
-  }
+.weather-app.dark .action-icon-btn {
+  background: #1c1e22;
+  border-color: #3f444e;
+  color: #f4f4f5;
+}
 
-  .action-icon-btn {
-    background: #1c1e22;
-    border-color: #3f444e;
-    color: #f4f4f5;
-  }
+.weather-app.dark .action-icon-btn:hover:not(:disabled) {
+  background: #3b82f6;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
 
-  .action-icon-btn:hover:not(:disabled) {
-    background: #3b82f6;
-    color: #ffffff;
-    border-color: #3b82f6;
-  }
+.weather-app.dark .action-icon-btn.is-saved {
+  background: #263347;
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
 
-  .action-icon-btn.is-saved {
-    background: #263347;
-    border-color: #60a5fa;
-    color: #60a5fa;
-  }
+.weather-app.dark .delete-city-btn {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
 
-  .delete-city-btn {
-    background: rgba(239, 68, 68, 0.16);
-    border-color: rgba(248, 113, 113, 0.45);
-    color: #fca5a5;
-  }
+.weather-app.dark .delete-city-btn:hover {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
+}
 
-  .delete-city-btn:hover {
-    background: #ef4444;
-    color: #ffffff;
-    border-color: #ef4444;
-  }
+.weather-app.dark .no-cities-hint {
+  color: #a1a1aa;
+}
 
-  .no-cities-hint {
-    color: #a1a1aa;
-  }
+.weather-app.dark .app-footer {
+  color: #d4d4d8;
+}
 
-  .geo-recovery-box {
-    background: #3b331e;
-    border-color: #6b5b2b;
-    color: #fde68a;
-  }
+.weather-app.dark .refresh-weather-btn {
+  color: #d4d4d8;
+}
 
-  .app-footer {
-    color: #d4d4d8;
-  }
+.weather-app.dark .refresh-weather-btn:hover:not(:disabled) {
+  background: #272a30;
+  color: #f4f4f5;
+}
 
-  .refresh-weather-btn {
-    color: #d4d4d8;
-  }
+.weather-app.dark .theme-toggle-btn {
+  background: #272a30;
+  border-color: #3f444e;
+  color: #d4d4d8;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
 
-  .refresh-weather-btn:hover:not(:disabled) {
-    background: #272a30;
-    color: #f4f4f5;
-  }
+.weather-app.dark .theme-toggle-btn:hover {
+  background: #30343b;
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
 
-  .status-toast {
-    background: #272a30;
-    color: #f4f4f5;
-    border: 1px solid #3f444e;
-  }
+.weather-app.dark .status-toast {
+  background: #272a30;
+  color: #f4f4f5;
+  border: 1px solid #3f444e;
+}
 
-  .status-toast.warning {
-    background: #3b331e;
-    color: #fde68a;
-    border-color: #6b5b2b;
-  }
+.weather-app.dark .status-toast.warning {
+  background: #3b331e;
+  color: #fde68a;
+  border-color: #6b5b2b;
+}
 
-  .native-geo-btn {
-    background-color: #272a30;
-    color: #fde68a;
-    border-color: #6b5b2b;
-  }
+.weather-app.dark .native-geo-btn {
+  background-color: #272a30;
+  color: #fde68a;
+  border-color: #6b5b2b;
+}
 
-  .day-badge {
-    background: #263347;
-    color: #60a5fa;
-  }
-  
-  .footer-icon-btn {
-    color: #d4d4d8;
-  }
-  .footer-icon-btn:hover:not(:disabled) {
-    background: #272a30;
-    color: #f4f4f5;
-  }
+.weather-app.dark .day-badge {
+  background: #263347;
+  color: #60a5fa;
+}
 
-  .weather-box,
-  .daily-weather-box {
-    scrollbar-color: #525866 #1c1e22;
-  }
+.weather-app.dark .weather-box,
+.weather-app.dark .daily-weather-box {
+  scrollbar-color: #525866 #1c1e22;
+}
 
-  .weather-box::-webkit-scrollbar,
-  .daily-weather-box::-webkit-scrollbar {
-    height: 8px;
-  }
+.weather-app.dark .weather-box::-webkit-scrollbar,
+.weather-app.dark .daily-weather-box::-webkit-scrollbar {
+  height: 8px;
+}
 
-  .weather-box::-webkit-scrollbar-track,
-  .daily-weather-box::-webkit-scrollbar-track {
-    background: #1c1e22;
-    border-radius: 10px;
-  }
+.weather-app.dark .weather-box::-webkit-scrollbar-track,
+.weather-app.dark .daily-weather-box::-webkit-scrollbar-track {
+  background: #1c1e22;
+  border-radius: 10px;
+}
 
-  .weather-box::-webkit-scrollbar-thumb,
-  .daily-weather-box::-webkit-scrollbar-thumb {
-    background: #525866;
-    border-radius: 10px;
-  }
+.weather-app.dark .weather-box::-webkit-scrollbar-thumb,
+.weather-app.dark .daily-weather-box::-webkit-scrollbar-thumb {
+  background: #525866;
+  border-radius: 10px;
+}
 
-  .weather-box::-webkit-scrollbar-thumb:hover,
-  .daily-weather-box::-webkit-scrollbar-thumb:hover {
-    background: #6b7280;
-  }
+.weather-app.dark .weather-box::-webkit-scrollbar-thumb:hover,
+.weather-app.dark .daily-weather-box::-webkit-scrollbar-thumb:hover {
+  background: #6b7280;
 }
 
 /* =========================================================
    REDUZIERTE ANIMATIONEN
    ========================================================= */
 @media (prefers-reduced-motion: reduce) {
-
   .hour-box,
   .city-search,
   .location-button,
