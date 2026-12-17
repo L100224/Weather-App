@@ -1969,17 +1969,25 @@ const dailyData = computed(() => {
 .side-menu-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.08);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.3);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   z-index: 3000;
   display: flex;
   justify-content: flex-start;
-  animation: fadeInOverlay 0.25s ease forwards;
+  animation: fadeInOverlay 0.2s ease forwards;
 }
 
 .side-menu-overlay.closing {
   animation: fadeOutOverlay 0.2s ease forwards;
+}
+
+@keyframes fadeInOverlay {
+  from { background-color: transparent; }
+}
+
+@keyframes fadeOutOverlay {
+  to { background-color: transparent; }
 }
 
 .side-menu {
@@ -2001,25 +2009,7 @@ const dailyData = computed(() => {
   animation: slideOutLeft 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes fadeInOverlay {
-  from {
-    opacity: 0;
-  }
 
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes fadeOutOverlay {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0;
-  }
-}
 
 @keyframes slideInLeft {
   from {
@@ -2552,6 +2542,10 @@ const dailyData = computed(() => {
 /* Alle Styles für die Weather-App */
 .weather-app.dark {
   color: #f4f4f5;
+}
+
+.weather-app.dark .side-menu-overlay {
+  background: rgba(0, 0, 0, 0.55);
 }
 
 .weather-app.dark .hour-box {
