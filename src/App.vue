@@ -24,14 +24,16 @@ const isRefreshingWeather = ref(false)
 
 // Session-Merker, ob GPS in diesem Seitenaufruf schon erfolgreich/beantwortet wurde
 const hasResolvedGpsThisSession = ref(false)
+const geoPermissionState = ref(localStorage.getItem('weather_loc_permission') || 'prompt')
+const supportsGeolocationElement = typeof window !== 'undefined' && 'HTMLGeolocationElement' in window
 
 // Dezentes Popup-Badge (Toast) statt alert()
 const statusToast = ref(null)
 let toastTimer = null
 
-const showToast = (message, type = 'info', duration = 4000) => {
+const showToast = (message, type = 'info', duration = 4000, showGeoRecovery = false) => {
   clearTimeout(toastTimer)
-  statusToast.value = { message, type }
+  statusToast.value = { message, type, showGeoRecovery }
   toastTimer = setTimeout(() => {
     statusToast.value = null
   }, duration)
@@ -302,16 +304,72 @@ const getGeoPermissionState = async () => {
   if (navigator.permissions?.query) {
     try {
       const status = await navigator.permissions.query({ name: 'geolocation' })
+      geoPermissionState.value = status.state
       localStorage.setItem('weather_loc_permission', status.state)
       return status.state // 'granted' | 'prompt' | 'denied'
     } catch {
       // Fallback
     }
   }
-  return localStorage.getItem('weather_loc_permission') || 'prompt'
+  const fallbackState = localStorage.getItem('weather_loc_permission') || 'prompt'
+  geoPermissionState.value = fallbackState
+  return fallbackState
 }
 
-// GPS-Standort abfragen
+// Gemeinsame Verarbeitung erfolgreicher GPS-Koordinaten
+const applyGpsCoordinates = async (latitude, longitude, switchToIt = false) => {
+  hasResolvedGpsThisSession.value = true
+  geoPermissionState.value = 'granted'
+  localStorage.setItem('weather_loc_permission', 'granted')
+
+  let locationName = 'Mein Standort'
+  try {
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&zoom=10&addressdetails=1&accept-language=de`
+    )
+    if (response.ok) {
+      const data = await response.json()
+      const address = data.address || {}
+      locationName =
+        address.city || address.town || address.village || address.municipality || 'Mein Standort'
+    }
+  } catch (e) {
+    console.error('Reverse Geocoding Fehler:', e)
+  }
+
+  const gpsCity = {
+    name: locationName,
+    lan: latitude,
+    lon: longitude,
+    isRealGps: true
+  }
+
+  currentLocation.value = gpsCity
+  localStorage.setItem('weather_gps_location', JSON.stringify(gpsCity))
+
+  if (switchToIt || !selectedCity.value || selectedCity.value.isCurrentLocation) {
+    setActiveCity({ ...gpsCity, isCurrentLocation: true })
+  }
+}
+
+// Handler für das native <geolocation>-Element (Chrome/Edge 144+ Recovery)
+const handleGeolocationElement = async (event) => {
+  const el = event.target
+  if (el?.position) {
+    dismissToast()
+    closeMenu()
+    await applyGpsCoordinates(el.position.coords.latitude, el.position.coords.longitude, true)
+  } else if (el?.error) {
+    if (el.error.code === el.error.PERMISSION_DENIED) {
+      geoPermissionState.value = 'denied'
+      localStorage.setItem('weather_loc_permission', 'denied')
+    } else {
+      showToast('Standort konnte gerade nicht ermittelt werden.', 'warning', 4000)
+    }
+  }
+}
+
+// Klassische GPS-Standortabfrage
 const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) => {
   if (!navigator.geolocation) {
     if (showFeedback) {
@@ -331,62 +389,31 @@ const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) =
     async (position) => {
       locationResolved = true
       clearTimeout(safetyTimer)
-      hasResolvedGpsThisSession.value = true
-      localStorage.setItem('weather_loc_permission', 'granted')
-
-      const latitude = position.coords.latitude
-      const longitude = position.coords.longitude
-
-      let locationName = 'Mein Standort'
-      try {
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&zoom=10&addressdetails=1&accept-language=de`
-        )
-        if (response.ok) {
-          const data = await response.json()
-          const address = data.address || {}
-          locationName =
-            address.city || address.town || address.village || address.municipality || 'Mein Standort'
-        }
-      } catch (e) {
-        console.error('Reverse Geocoding Fehler:', e)
-      }
-
-      const gpsCity = {
-        name: locationName,
-        lan: latitude,
-        lon: longitude,
-        isRealGps: true
-      }
-
-      currentLocation.value = gpsCity
-      localStorage.setItem('weather_gps_location', JSON.stringify(gpsCity))
-
-      if (switchToIt || !selectedCity.value || selectedCity.value.isCurrentLocation) {
-        setActiveCity({ ...gpsCity, isCurrentLocation: true })
-      }
+      await applyGpsCoordinates(position.coords.latitude, position.coords.longitude, switchToIt)
     },
     (error) => {
       locationResolved = true
       clearTimeout(safetyTimer)
 
       if (error.code === error.PERMISSION_DENIED) {
+        geoPermissionState.value = 'denied'
         localStorage.setItem('weather_loc_permission', 'denied')
         if (showFeedback) {
           showToast(
-            'Standort im Browser blockiert – bitte in den Website-Einstellungen freigeben.',
+            supportsGeolocationElement
+              ? 'Standort ist blockiert. Hier erneut erlauben:'
+              : 'Standort im Browser blockiert – bitte in den Website-Einstellungen freigeben.',
             'warning',
-            5000
+            supportsGeolocationElement ? 9000 : 5000,
+            supportsGeolocationElement
           )
         }
-      } else {
-        if (showFeedback) {
-          showToast(
-            'Standort konnte gerade nicht ermittelt werden – zeige letzten bekannten Ort.',
-            'warning',
-            4500
-          )
-        }
+      } else if (showFeedback) {
+        showToast(
+          'Standort konnte gerade nicht ermittelt werden – zeige letzten bekannten Ort.',
+          'warning',
+          4500
+        )
       }
     },
     { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
@@ -402,19 +429,14 @@ const selectLocationCity = async () => {
 
   const permState = await getGeoPermissionState()
 
-  // Falls bereits dauerhaft erlaubt & echte GPS-Daten vorhanden:
-  // Nur gespeicherte Standortstadt anzeigen (wird erst beim Neuladen aktualisiert)
   if (permState === 'granted' && currentLocation.value?.isRealGps) {
     return
   }
 
-  // Bei temporärer Freigabe ('prompt'), falls in dieser Session schon ermittelt -> nicht erneut nerven
   if (permState === 'prompt' && hasResolvedGpsThisSession.value && currentLocation.value?.isRealGps) {
     return
   }
 
-  // Noch nicht erlaubt, temporär (nach Reload), blockiert ('denied') oder letzter Versuch war nur Fallback:
-  // Standortabfrage (nochmal) starten!
   requestGpsLocation({ showFeedback: true, switchToIt: true })
 }
 
@@ -566,6 +588,7 @@ watch(
 
 // Start / Reload Logik
 const initApp = async () => {
+  await getGeoPermissionState()
   const isFirstOpen = !selectedCity.value
 
   if (isFirstOpen) {
@@ -1380,7 +1403,16 @@ const dailyData = computed(() => {
                 </svg>
               </button>
             </div>
-
+            <!-- Falls Standort blockiert ist: direkter Recovery-Button (Chrome/Edge 144+) -->
+            <div v-if="geoPermissionState === 'denied'" class="geo-recovery-box">
+              <span class="geo-recovery-text">
+                {{ supportsGeolocationElement
+                  ? 'Standortzugriff blockiert:'
+                  : 'Standort blockiert (in den Browsereinstellungen freigeben)' }}
+              </span>
+              <component v-if="supportsGeolocationElement" :is="'geolocation'" class="native-geo-btn"
+                accuracymode="precise" @location="handleGeolocationElement" />
+            </div>
             <!-- Gespeicherte Städte darunter -->
             <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
 
@@ -1537,7 +1569,11 @@ const dailyData = computed(() => {
         <line x1="12" x2="12" y1="8" y2="12" />
         <line x1="12" x2="12.01" y1="16" y2="16" />
       </svg>
-      <span>{{ statusToast.message }}</span>
+      <div class="toast-content">
+        <span>{{ statusToast.message }}</span>
+        <component v-if="statusToast.showGeoRecovery && supportsGeolocationElement" :is="'geolocation'"
+          class="native-geo-btn" accuracymode="precise" @click.stop @location="handleGeolocationElement" />
+      </div>
     </div>
 
 
@@ -1755,10 +1791,19 @@ const dailyData = computed(() => {
   border-color: #cbd5e1;
 }
 
-.current-bar-title h2 {
-  margin: 0;
+.current-bar-title {
   font-size: 1.3rem;
   font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.current-bar-title h2 {
+  margin: 0;
+  font-size: 1.5em;
+  font-weight: 700;
+  line-height: 1.15;
 }
 
 /* Overlay & Slide-In */
@@ -2045,6 +2090,7 @@ const dailyData = computed(() => {
   gap: 8px;
   flex: 1;
   min-width: 0;
+  min-height: 30px;
 }
 
 .gps-icon {
@@ -2156,12 +2202,34 @@ const dailyData = computed(() => {
   to { transform: rotate(360deg); }
 }
 
+/* Recovery-Hinweis unter Standortstadt */
+.geo-recovery-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.78rem;
+}
+
+.native-geo-btn {
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
 /* Dezentes Popup-Badge (Toast) */
 .status-toast {
   position: fixed;
   bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 16px;
+  right: 16px;
+  margin: 0 auto;
+  width: fit-content;
   z-index: 4000;
   display: flex;
   align-items: center;
@@ -2175,7 +2243,7 @@ const dailyData = computed(() => {
   font-weight: 500;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
   cursor: pointer;
-  animation: toastSlideUp 0.2s ease forwards;
+  animation: toastFadeIn 0.2s ease forwards;
 }
 
 .status-toast.warning {
@@ -2188,15 +2256,16 @@ const dailyData = computed(() => {
   flex-shrink: 0;
 }
 
-@keyframes toastSlideUp {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 10px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+.toast-content {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@keyframes toastFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .badge-wrapper {
@@ -2221,43 +2290,49 @@ const dailyData = computed(() => {
 
 
 /* =========================================================
-   AUTOMATISCHER DARKMODE
+   AUTOMATISCHER DARKMODE (Option 2: Soft Graphite)
    ========================================================= */
 @media (prefers-color-scheme: dark) {
+  :global(body) {
+    background-color: #1c1e22;
+    color: #f4f4f5;
+  }
+
   .weather-app {
-    color: #e5e7eb;
+    color: #f4f4f5;
   }
 
   .hour-box {
-    background: #111827;
-    border-color: #1f2937;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.25), 0 2px 4px -1px rgba(0, 0, 0, 0.18);
+    background: #272a30;
+    border-color: #3f444e;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
   }
 
   .hour-box:hover {
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.35);
+    background: #30343b;
+    box-shadow: 0 10px 18px rgba(0, 0, 0, 0.3);
   }
 
   .time {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .temperature-box {
-    color: #f3f4f6;
+    color: #f4f4f5;
   }
 
   .prob-box {
-    color: #38bdf8;
+    color: #60a5fa;
   }
 
   .sunrise {
-    background: linear-gradient(180deg, #292615 0%, #302d16 100%);
-    border-color: #665d22;
+    background: linear-gradient(180deg, #3b331e 0%, #2e2818 100%);
+    border-color: #6b5b2b;
   }
 
   .sunset {
-    background: linear-gradient(180deg, #2d211d 0%, #34241c 100%);
-    border-color: #704027;
+    background: linear-gradient(180deg, #3d2c23 0%, #30221b 100%);
+    border-color: #7c4d34;
   }
 
   .sunrise .sun-label {
@@ -2268,142 +2343,151 @@ const dailyData = computed(() => {
     color: #fb923c;
   }
 
+  .current-weather,
+  .current-apparent-temperature {
+    color: #d4d4d8;
+  }
+
   .temp-max {
-    color: #f3f4f6;
+    color: #f4f4f5;
   }
 
   .temp-separator {
-    color: #6b7280;
+    color: #71717a;
   }
 
   .temp-min {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .forecast-title {
-    color: #f3f4f6;
-    border-bottom-color: #374151;
+    color: #f4f4f5;
+    border-bottom-color: #3f444e;
   }
 
-.menu-icon-btn {
-    background: #111827;
-    border-color: #1f2937;
-    color: #f3f4f6;
+  .menu-icon-btn {
+    background: #272a30;
+    border-color: #3f444e;
+    color: #f4f4f5;
   }
 
   .menu-icon-btn:hover {
-    background: #1f2937;
-    border-color: #374151;
+    background: #30343b;
+    border-color: #525866;
   }
 
   .side-menu {
-    background: #0f172a;
+    background: #1c1e22;
   }
 
   .side-menu-title {
-    color: #f3f4f6;
+    color: #f4f4f5;
   }
 
   .close-menu-btn {
-    background: #111827;
-    border-color: #1f2937;
-    color: #9ca3af;
+    background: #272a30;
+    border-color: #3f444e;
+    color: #d4d4d8;
   }
 
   .close-menu-btn:hover {
-    background: #1f2937;
-    color: #f3f4f6;
+    background: #30343b;
+    color: #f4f4f5;
   }
 
   .search-leading-icon {
-    color: #6b7280;
+    color: #a1a1aa;
   }
 
   .city-search {
-    background-color: #111827;
-    color: #f3f4f6;
-    border-color: #1f2937;
+    background-color: #272a30;
+    color: #f4f4f5;
+    border-color: #3f444e;
   }
 
   .city-search::placeholder {
-    color: #6b7280;
+    color: #a1a1aa;
   }
 
   .city-search:focus {
     border-color: #60a5fa;
-    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18);
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.22);
+  }
+
+  .search-clear-btn {
+    color: #a1a1aa;
   }
 
   .search-clear-btn:hover {
-    color: #f3f4f6;
-    background: #1f2937;
+    color: #f4f4f5;
+    background: #30343b;
   }
 
   .search-results {
-    background: #111827;
-    border-color: #1f2937;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    background: #272a30;
+    border-color: #3f444e;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   }
 
   .search-result {
-    border-bottom-color: #1f2937;
+    border-bottom-color: #3f444e;
   }
 
   .search-result:hover {
-    background: #1f2937;
+    background: #30343b;
   }
 
   .search-result strong {
-    color: #f3f4f6;
+    color: #f4f4f5;
   }
 
   .search-result span {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .menu-section-label {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .edit-toggle-btn {
-    color: #38bdf8;
+    color: #60a5fa;
   }
 
   .edit-toggle-btn:hover {
-    background: rgba(56, 189, 248, 0.14);
+    background: rgba(96, 165, 250, 0.16);
   }
 
   .menu-separator {
-    background-color: #1f2937;
+    background-color: #3f444e;
   }
 
   .menu-city-row {
-    background: #111827;
-    border-color: #1f2937;
+    background: #272a30;
+    border-color: #3f444e;
   }
 
   .menu-city-row:hover {
-    background: #182235;
-    border-color: #374151;
+    background: #30343b;
+    border-color: #525866;
   }
 
   .menu-city-row.is-active {
-    background: #0c233a;
-    border-color: #0284c7;
+    background: #263347;
+    border-color: #60a5fa;
   }
 
   .gps-icon {
-    color: #38bdf8;
+    color: #60a5fa;
   }
 
   .city-name {
-    color: #f3f4f6;
+    color: #f4f4f5;
   }
 
   .action-icon-btn {
-    background: #1f2937;
-    border-color: #374151;
-    color: #d1d5db;
+    background: #1c1e22;
+    border-color: #3f444e;
+    color: #f4f4f5;
   }
 
   .action-icon-btn:hover:not(:disabled) {
@@ -2413,15 +2497,15 @@ const dailyData = computed(() => {
   }
 
   .action-icon-btn.is-saved {
-    background: #082f49;
-    border-color: #0369a1;
-    color: #38bdf8;
+    background: #263347;
+    border-color: #60a5fa;
+    color: #60a5fa;
   }
 
   .delete-city-btn {
-    background: rgba(239, 68, 68, 0.12);
-    border-color: rgba(239, 68, 68, 0.35);
-    color: #f87171;
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fca5a5;
   }
 
   .delete-city-btn:hover {
@@ -2431,42 +2515,48 @@ const dailyData = computed(() => {
   }
 
   .no-cities-hint {
-    color: #6b7280;
+    color: #a1a1aa;
+  }
+
+  .geo-recovery-box {
+    background: #3b331e;
+    border-color: #6b5b2b;
+    color: #fde68a;
   }
 
   .app-footer {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .refresh-weather-btn {
-    color: #9ca3af;
+    color: #d4d4d8;
   }
 
   .refresh-weather-btn:hover:not(:disabled) {
-    background: #1f2937;
-    color: #f3f4f6;
+    background: #272a30;
+    color: #f4f4f5;
   }
 
   .status-toast {
-    background: #1f2937;
-    color: #f3f4f6;
-    border: 1px solid #374151;
+    background: #272a30;
+    color: #f4f4f5;
+    border: 1px solid #3f444e;
   }
 
   .status-toast.warning {
-    background: #292011;
-    color: #fcd34d;
-    border-color: #78350f;
+    background: #3b331e;
+    color: #fde68a;
+    border-color: #6b5b2b;
   }
 
   .day-badge {
-    background: #082f49;
-    color: #38bdf8;
+    background: #263347;
+    color: #60a5fa;
   }
 
   .weather-box,
   .daily-weather-box {
-    scrollbar-color: #4b5563 #111827;
+    scrollbar-color: #525866 #1c1e22;
   }
 
   .weather-box::-webkit-scrollbar,
@@ -2476,13 +2566,13 @@ const dailyData = computed(() => {
 
   .weather-box::-webkit-scrollbar-track,
   .daily-weather-box::-webkit-scrollbar-track {
-    background: #111827;
+    background: #1c1e22;
     border-radius: 10px;
   }
 
   .weather-box::-webkit-scrollbar-thumb,
   .daily-weather-box::-webkit-scrollbar-thumb {
-    background: #4b5563;
+    background: #525866;
     border-radius: 10px;
   }
 
