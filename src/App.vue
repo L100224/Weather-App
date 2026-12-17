@@ -493,6 +493,11 @@ const clearSearch = () => {
   searchResults.value = []
 }
 
+const onSearchInput = (event) => {
+  searchText.value = event.target.value
+  searchCity()
+}
+
 const searchCity = () => {
   clearTimeout(searchTimer)
   const query = searchText.value.trim()
@@ -1278,24 +1283,22 @@ const dailyData = computed(() => {
         </svg>
       </button>
       <div class="current-bar-title">
-        <h2>
-          <span>{{ selectedCity?.name || 'Lade...' }}</span>
-          <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
-            class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-            <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
-            <path d="m2 2 20 20" />
-            <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
-            <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
-          </svg>
-          <svg v-else-if="selectedCity?.isCurrentLocation"
-            class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
-            <circle cx="12" cy="10" r="3" />
-          </svg>
-        </h2>
+        <h2 style="font-weight: bold;">{{ selectedCity?.name || 'Lade...' }}</h2>
+        <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
+          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
+          <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+          <path d="m2 2 20 20" />
+          <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
+          <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
+        </svg>
+        <svg v-else-if="selectedCity?.isCurrentLocation"
+          class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+          <circle cx="12" cy="10" r="3" />
+        </svg>
       </div>
     </div>
 
@@ -1322,8 +1325,9 @@ const dailyData = computed(() => {
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.3-4.3" />
             </svg>
-            <input v-model="searchText" @input="searchCity" type="text" class="city-search"
-              placeholder="Stadt suchen..." />
+            <input :value="searchText" @input="onSearchInput" type="text" class="city-search"
+              placeholder="Stadt suchen..." autocomplete="off" autocorrect="off" spellcheck="false"
+              enterkeyhint="search" />
             <button v-if="searchText" class="search-clear-btn" @click="clearSearch" aria-label="Suche leeren">
               <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1759,8 +1763,8 @@ const dailyData = computed(() => {
 .app-top-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 4px;
+  gap: 12px;
+  padding: 4px 4px;
 }
 
 .menu-icon-btn {
@@ -1791,19 +1795,9 @@ const dailyData = computed(() => {
   gap: 6px;
 }
 
-.current-bar-title h2 {
-  margin: 0;
-  font-size: 1.5em;
-  font-weight: 700;
-  line-height: 1.15;
-  display: flex;
-  align-items: center;
-  gap: 0.3em;
-}
-
 .title-pin-icon {
-  width: 0.9em;
-  height: 0.9em;
+  width: 1.05em;
+  height: 1.05em;
   color: currentColor;
 }
 
@@ -1962,11 +1956,12 @@ const dailyData = computed(() => {
   top: calc(100% + 6px);
   left: 0;
   right: 0;
+  max-height: 240px;
+  overflow-y: auto;
   z-index: 1000;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  overflow: hidden;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
 }
 
