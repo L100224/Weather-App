@@ -65,7 +65,9 @@ const isDarkMode = computed(() => {
 
 const applyTheme = () => {
   if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('dark', isDarkMode.value)
+    const isDark = isDarkMode.value
+    document.documentElement.classList.toggle('dark', isDark)
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light'
   }
 }
 
@@ -2524,11 +2526,24 @@ const dailyData = computed(() => {
 }
 
 
-/* =========================================================
-   DARKMODE (Gesteuert über .weather-app.dark)
-   ========================================================= */
+/* Standard: Hellmodus für den gesamten Bildschirm */
+:global(html) {
+  color-scheme: light;
+}
 
-/* Body-Hintergrund global setzen */
+:global(body) {
+  background-color: #f8fafc; /* oder #ffffff für reines Weiß */
+  color: #1e293b;
+  min-height: 100vh;
+  margin: 0;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Darkmode: Dunkel für den gesamten Bildschirm */
+:global(html.dark) {
+  color-scheme: dark;
+}
+
 :global(html.dark body) {
   background-color: #1c1e22;
   color: #f4f4f5;
