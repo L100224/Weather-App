@@ -369,6 +369,17 @@ const handleGeolocationElement = async (event) => {
   }
 }
 
+const showLocationBlockedToast = () => {
+  showToast(
+    supportsGeolocationElement
+      ? 'Standort blockiert'
+      : 'Standort blockiert (in Browser-Einstellungen erlauben)',
+    'warning',
+    supportsGeolocationElement ? 9000 : 5000,
+    supportsGeolocationElement
+  )
+}
+
 // Klassische GPS-Standortabfrage
 const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) => {
   if (!navigator.geolocation) {
@@ -399,14 +410,7 @@ const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) =
         geoPermissionState.value = 'denied'
         localStorage.setItem('weather_loc_permission', 'denied')
         if (showFeedback) {
-          showToast(
-            supportsGeolocationElement
-              ? 'Standort blockiert'
-              : 'Standort blockiert (in Browser-Einstellungen erlauben)',
-            'warning',
-            supportsGeolocationElement ? 9000 : 5000,
-            supportsGeolocationElement
-          )
+          showLocationBlockedToast()
         }
       } else if (showFeedback) {
         showToast(
@@ -593,19 +597,21 @@ watch(
 
 // Start / Reload Logik
 const initApp = async () => {
-  await getGeoPermissionState()
+  const permState = await getGeoPermissionState()
   const isFirstOpen = !selectedCity.value
 
   if (isFirstOpen) {
     await loadFallbackCity()
   }
 
-  // Standort NUR beim Start/Reload abfragen, wenn zuletzt die Standortstadt aktiv war (oder beim allerersten Öffnen)
+  // Standort beim Start/Reload abfragen (oder Recovery-Toast zeigen),
+  // wenn zuletzt die Standortstadt aktiv war (oder beim allerersten Öffnen)
   if (selectedCity.value?.isCurrentLocation) {
-    const permState = await getGeoPermissionState()
-    if (permState === 'granted' || permState === 'prompt') {
+    if (permState === 'denied' && navigator.permissions?.query) {
+      showLocationBlockedToast()
+    } else {
       requestGpsLocation({
-        showFeedback: isFirstOpen, // Beim ersten Öffnen Hinweis falls abgelehnt; bei späteren Reloads still
+        showFeedback: true,
         switchToIt: true
       })
     }
@@ -1804,9 +1810,9 @@ const dailyData = computed(() => {
 .side-menu-overlay {
   position: fixed;
   inset: 0;
-  background: transparent;
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  background: rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   z-index: 3000;
   display: flex;
   justify-content: flex-start;
