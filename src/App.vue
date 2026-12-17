@@ -401,8 +401,8 @@ const requestGpsLocation = ({ showFeedback = false, switchToIt = false } = {}) =
         if (showFeedback) {
           showToast(
             supportsGeolocationElement
-              ? 'Standort ist blockiert. Hier erneut erlauben:'
-              : 'Standort im Browser blockiert – bitte in den Website-Einstellungen freigeben.',
+              ? 'Standort blockiert'
+              : 'Standort blockiert (in Browser-Einstellungen erlauben)',
             'warning',
             supportsGeolocationElement ? 9000 : 5000,
             supportsGeolocationElement
@@ -1261,6 +1261,7 @@ const dailyData = computed(() => {
   });
 });
 
+
 </script>
 
 <template>
@@ -1277,7 +1278,24 @@ const dailyData = computed(() => {
         </svg>
       </button>
       <div class="current-bar-title">
-        <h2>{{ selectedCity?.name || 'Lade...' }}</h2>
+        <h2>
+          <span>{{ selectedCity?.name || 'Lade...' }}</span>
+          <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
+            class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
+            <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+            <path d="m2 2 20 20" />
+            <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
+            <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
+          </svg>
+          <svg v-else-if="selectedCity?.isCurrentLocation"
+            class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+            <circle cx="12" cy="10" r="3" />
+          </svg>
+        </h2>
       </div>
     </div>
 
@@ -1334,15 +1352,9 @@ const dailyData = computed(() => {
             <div class="city-row-content">
               <span class="city-name">{{ lastSearchedCity.name }}</span>
             </div>
-            <button class="action-icon-btn" :class="{ 'is-saved': isCitySaved(lastSearchedCity) }"
-              :disabled="isCitySaved(lastSearchedCity)"
-              @click="addCityToSaved(lastSearchedCity, $event)"
-              :title="isCitySaved(lastSearchedCity) ? 'Bereits gespeichert' : 'Zur Liste hinzufügen'">
-              <svg v-if="isCitySaved(lastSearchedCity)" class="lucide-icon" width="17" height="17" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              <svg v-else class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
+            <button v-if="!isCitySaved(lastSearchedCity)" class="action-icon-btn"
+              @click="addCityToSaved(lastSearchedCity, $event)" title="Zur Liste hinzufügen">
+              <svg class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14" />
                 <path d="M12 5v14" />
@@ -1372,37 +1384,27 @@ const dailyData = computed(() => {
           </div>
 
           <div class="saved-cities-container">
-            <!-- Standortstadt (immer ganz oben in der Liste mit Lucide GPS-Icon) -->
+            <!-- Standortstadt (immer ganz oben mit Lucide map-pin / map-pin-off) -->
             <div v-if="currentLocation" class="menu-city-row location-city-row"
               :class="{ 'is-active': selectedCity?.isCurrentLocation }" @click="selectLocationCity">
               <div class="city-row-content">
-                <svg class="lucide-icon gps-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="2" x2="5" y1="12" y2="12" />
-                  <line x1="19" x2="22" y1="12" y2="12" />
-                  <line x1="12" x2="12" y1="2" y2="5" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                  <circle cx="12" cy="12" r="7" />
-                  <circle cx="12" cy="12" r="3" />
+                <svg v-if="geoPermissionState === 'denied'" class="lucide-icon menu-pin-icon" viewBox="0 0 24 24"
+                  fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                  aria-hidden="true">
+                  <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
+                  <path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+                  <path d="m2 2 20 20" />
+                  <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
+                  <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
+                </svg>
+                <svg v-else class="lucide-icon menu-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                  <circle cx="12" cy="10" r="3" />
                 </svg>
                 <span class="city-name">{{ currentLocation.name }}</span>
               </div>
-              <button class="action-icon-btn" :class="{ 'is-saved': isCitySaved(currentLocation) }"
-                :disabled="isCitySaved(currentLocation)"
-                @click="addCityToSaved(currentLocation, $event)"
-                :title="isCitySaved(currentLocation) ? 'Bereits gespeichert' : 'Zur Liste hinzufügen'">
-                <svg v-if="isCitySaved(currentLocation)" class="lucide-icon" width="17" height="17" viewBox="0 0 24 24"
-                  fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 6 9 17l-5-5" />
-                </svg>
-                <svg v-else class="lucide-icon" width="17" height="17" viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 12h14" />
-                  <path d="M12 5v14" />
-                </svg>
-              </button>
             </div>
-            
             <!-- Gespeicherte Städte darunter -->
             <div v-if="savedCities.length === 0" class="no-cities-hint">Keine gespeicherten Städte</div>
 
@@ -1553,7 +1555,7 @@ const dailyData = computed(() => {
 
     <!-- DEZENTES POPUP-BADGE (TOAST) -->
     <div v-if="statusToast" class="status-toast" :class="statusToast.type" @click="dismissToast">
-      <svg class="lucide-icon toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      <svg class="lucide-icon toast-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="10" />
         <line x1="12" x2="12" y1="8" y2="12" />
@@ -1562,7 +1564,7 @@ const dailyData = computed(() => {
       <div class="toast-content">
         <span>{{ statusToast.message }}</span>
         <component v-if="statusToast.showGeoRecovery && supportsGeolocationElement" :is="'geolocation'"
-          class="native-geo-btn" accuracymode="precise" @click.stop @location="handleGeolocationElement" />
+          class="native-geo-btn" @click.stop @location="handleGeolocationElement" />
       </div>
     </div>
 
@@ -1794,14 +1796,23 @@ const dailyData = computed(() => {
   font-size: 1.5em;
   font-weight: 700;
   line-height: 1.15;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
 }
 
-/* Overlay & Slide-In */
+.title-pin-icon {
+  width: 0.9em;
+  height: 0.9em;
+  color: currentColor;
+}
+
 .side-menu-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(2px);
+  background: transparent;
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
   z-index: 3000;
   display: flex;
   justify-content: flex-start;
@@ -2081,10 +2092,14 @@ const dailyData = computed(() => {
   flex: 1;
   min-width: 0;
   min-height: 30px;
+  color: #1e293b;
+  font-size: 0.94rem;
 }
 
-.gps-icon {
-  color: #0284c7;
+.menu-pin-icon {
+  width: 1em;
+  height: 1em;
+  color: currentColor;
 }
 
 .city-name {
@@ -2192,30 +2207,10 @@ const dailyData = computed(() => {
   to { transform: rotate(360deg); }
 }
 
-/* Recovery-Hinweis unter Standortstadt */
-.geo-recovery-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
-  font-size: 0.78rem;
-}
-
-.native-geo-btn {
-  border-radius: 8px;
-  font-size: 0.82rem;
-}
-
 /* Dezentes Popup-Badge (Toast) */
 .status-toast {
   position: fixed;
-  bottom: 20px;
+  bottom: 16px;
   left: 16px;
   right: 16px;
   margin: 0 auto;
@@ -2223,15 +2218,15 @@ const dailyData = computed(() => {
   z-index: 4000;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   max-width: calc(100vw - 32px);
-  padding: 10px 14px;
-  border-radius: 12px;
+  padding: 7px 11px;
+  border-radius: 10px;
   background: #1e293b;
   color: #f8fafc;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   font-weight: 500;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
   cursor: pointer;
   animation: toastFadeIn 0.2s ease forwards;
 }
@@ -2253,11 +2248,22 @@ const dailyData = computed(() => {
   gap: 8px;
 }
 
+.native-geo-btn {
+  background-color: #fef3c7;
+  color: #78350f;
+  border: 1px solid #f59e0b;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
 @keyframes toastFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-
 .badge-wrapper {
   height: 10px;
   display: flex;
@@ -2466,8 +2472,8 @@ const dailyData = computed(() => {
     border-color: #60a5fa;
   }
 
-  .gps-icon {
-    color: #60a5fa;
+  .city-row-content {
+    color: #f4f4f5;
   }
 
   .city-name {
@@ -2535,6 +2541,12 @@ const dailyData = computed(() => {
 
   .status-toast.warning {
     background: #3b331e;
+    color: #fde68a;
+    border-color: #6b5b2b;
+  }
+
+  .native-geo-btn {
+    background-color: #272a30;
     color: #fde68a;
     border-color: #6b5b2b;
   }
