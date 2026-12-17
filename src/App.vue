@@ -278,13 +278,19 @@ const setActiveCity = (cityObj) => {
   localStorage.setItem('weather_last_opened_city', JSON.stringify(cityObj))
 }
 
-// Stadt in die gespeicherte Liste aufnehmen
+// Stadt in die gespeicherte Liste aufnehmen (mit Land & Region)
 const addCityToSaved = (city, event) => {
   if (event) event.stopPropagation()
   if (!city) return
 
   if (!isCitySaved(city)) {
-    savedCities.value.unshift({ name: city.name, lan: city.lan, lon: city.lon })
+    savedCities.value.unshift({ 
+      name: city.name, 
+      lan: city.lan, 
+      lon: city.lon,
+      country: city.country || '',
+      admin1: city.admin1 || ''
+    })
     if (savedCities.value.length > 20) savedCities.value.pop()
     localStorage.setItem('weather_saved_cities', JSON.stringify(savedCities.value))
     showToast(`„${city.name}“ gespeichert.`, 'info', 2500)
@@ -325,16 +331,25 @@ const selectLastSearchedCity = () => {
 // Aus gespeicherten Städten auswählen
 const selectSavedCity = (city) => {
   if (isEditingSaved.value) return
-  setActiveCity({ name: city.name, lan: city.lan, lon: city.lon, isCurrentLocation: false })
+  setActiveCity({ 
+    name: city.name, 
+    lan: city.lan, 
+    lon: city.lon, 
+    country: city.country || '',
+    admin1: city.admin1 || '',
+    isCurrentLocation: false 
+  })
   closeMenu()
 }
 
-// Suchergebnis anklicken -> Suchfeld leeren, in "Zuletzt gesucht" ablegen, anzeigen
+// Suchergebnis anklicken -> Land und Bundesland/Region mitspeichern
 const selectSearchCity = (city) => {
   const chosenCity = {
     name: city.name,
     lan: city.latitude,
-    lon: city.longitude
+    lon: city.longitude,
+    country: city.country || '',
+    admin1: city.admin1 || ''
   }
 
   lastSearchedCity.value = chosenCity
@@ -1408,7 +1423,12 @@ const dailyData = computed(() => {
             :class="{ 'is-active': selectedCity && !selectedCity.isCurrentLocation && isSamePlace(selectedCity, lastSearchedCity) }"
             @click="selectLastSearchedCity">
             <div class="city-row-content">
-              <span class="city-name">{{ lastSearchedCity.name }}</span>
+              <div class="city-text-wrap">
+                <span class="city-name">{{ lastSearchedCity.name }}</span>
+                <span v-if="lastSearchedCity.country || lastSearchedCity.admin1" class="city-subtitle">
+                  {{ lastSearchedCity.country }}<template v-if="lastSearchedCity.admin1"> · {{ lastSearchedCity.admin1 }}</template>
+                </span>
+              </div>
             </div>
             <button v-if="!isCitySaved(lastSearchedCity)" class="action-icon-btn"
               @click="addCityToSaved(lastSearchedCity, $event)" title="Zur Liste hinzufügen">
@@ -1473,7 +1493,12 @@ const dailyData = computed(() => {
               }"
               @click="selectSavedCity(city)">
               <div class="city-row-content">
-                <span class="city-name">{{ city.name }}</span>
+                <div class="city-text-wrap">
+                  <span class="city-name">{{ city.name }}</span>
+                  <span v-if="city.country || city.admin1" class="city-subtitle">
+                    {{ city.country }}<template v-if="city.admin1"> · {{ city.admin1 }}</template>
+                  </span>
+                </div>
               </div>
 
               <!-- Löschen-Button erscheint sauber im Bearbeiten-Modus (Variante B) -->
@@ -2244,6 +2269,25 @@ const dailyData = computed(() => {
   font-style: italic;
 }
 
+/* Container für Name + Untertitel untereinander */
+.city-text-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+/* Dezenter Untertitel (Land · Region) */
+.city-subtitle {
+  font-size: 0.74rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+
 /* Footer mit zentriertem Status & Button rechts in der Ecke */
 .app-footer {
   position: relative;
@@ -2411,6 +2455,10 @@ const dailyData = computed(() => {
   background: #272a30;
   border-color: #3f444e;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
+}
+
+.weather-app.dark .city-subtitle {
+  color: #a1a1aa;
 }
 
 .weather-app.dark .hour-box:hover {
