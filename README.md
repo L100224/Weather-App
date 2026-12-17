@@ -1,38 +1,27 @@
-# Weather-App
+# 🌦️ Weather App
 
-This template should help get you started developing with Vue 3 in Vite.
+A clean, modern weather web app built with Vue 3.
 
-## Recommended IDE Setup
+🔗 **App:** [https://l100224.github.io/Weather-App/](https://l100224.github.io/Weather-App/)
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+---
 
-## Recommended Browser Setup
+## ✨ Features
 
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
+- 🌤️ **Current Weather**  
+  Live temperature, conditions and feels-like temperature
 
-## Customize configuration
+- 🕒 **48-Hour Forecast**  
+  Hourly temperatures, precipitation and sunrise/sunset times
 
-See [Vite Configuration Reference](https://vite.dev/config/).
+- 📅 **7-Day Forecast**  
+  Daily high and low temperatures, weather icons and precipitation
 
-## Project Setup
+- 🔍 **City Search & List**  
+  Search, add and manage your favorite cities
 
-```sh
-npm install
-```
+---
 
-### Compile and Hot-Reload for Development
+## 🛠️ Built With
 
-```sh
-npm run dev
-```
-
-### Compile and Minify for Production
-
-```sh
-npm run build
-```
+[Vue 3](https://vuejs.org/) · [Open-Meteo API](https://open-meteo.com/) · [Nominatim](https://nominatim.openstreetmap.org/) · [Meteocons](https://bas.dev/work/meteocons) · [Lucide Icons](https://lucide.dev/)
