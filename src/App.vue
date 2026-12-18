@@ -1505,29 +1505,28 @@ const dailyData = computed(() => {
             <div v-if="currentLocation" class="menu-city-row location-city-row"
               :class="{ 'is-active': selectedCity?.isCurrentLocation }" @click="selectLocationCity">
               <div class="city-row-content">
-                <svg v-if="geoPermissionState === 'denied'" class="lucide-icon menu-pin-icon" viewBox="0 0 24 24"
-                  fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-                  aria-hidden="true">
-                  <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
-                  <path
-                    d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
-                  <path d="m2 2 20 20" />
-                  <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
-                  <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
-                </svg>
-                <svg v-else class="lucide-icon menu-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path
-                    d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
-                  <circle cx="12" cy="10" r="3" />
-                </svg>
-
-                <!-- Exakt wie in der Suche: Name oben, Land · Region darunter -->
                 <div class="city-text-wrap">
-                  <span class="city-name">{{ currentLocation.name }}</span>
+                  <div class="city-name-row">
+                    <span class="city-name">{{ currentLocation.name }}</span>
+                    <svg v-if="geoPermissionState === 'denied'" class="lucide-icon menu-pin-icon" viewBox="0 0 24 24"
+                      fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                      aria-hidden="true">
+                      <path d="M12.75 7.09a3 3 0 0 1 2.16 2.16" />
+                      <path
+                        d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568" />
+                      <path d="m2 2 20 20" />
+                      <path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533" />
+                      <path d="M9.13 9.13a3 3 0 0 0 3.74 3.74" />
+                    </svg>
+                    <svg v-else class="lucide-icon menu-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path
+                        d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                      <circle cx="12" cy="10" r="3" />
+                    </svg>
+                  </div>
                   <span v-if="currentLocation.country || currentLocation.admin1" class="city-subtitle">
-                    {{ currentLocation.country }}<template v-if="currentLocation.admin1"> · {{ currentLocation.admin1
-                      }}</template>
+                    {{ currentLocation.country }}<template v-if="currentLocation.admin1"> · {{ currentLocation.admin1 }}</template>
                   </span>
                 </div>
               </div>
@@ -2296,9 +2295,17 @@ const dailyData = computed(() => {
   font-size: 0.94rem;
 }
 
+.city-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .menu-pin-icon {
-  width: 1em;
-  height: 1em;
+  width: 0.95em;
+  height: 0.95em;
+  flex-shrink: 0;
   color: currentColor;
 }
 
