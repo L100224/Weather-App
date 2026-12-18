@@ -1,10 +1,30 @@
 <!DOCTYPE html>
-<html lang="">
+<html lang="de">
   <head>
     <meta charset="UTF-8">
     <link rel="icon" href="/Weather-App/favicon2.ico">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Wetter App</title>
+
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('weather_theme_mode') || 'system';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else {
+            document.documentElement.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      html { background-color: #f8fafc; }
+      html.dark { background-color: #1c1e22; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
