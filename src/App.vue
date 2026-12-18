@@ -108,6 +108,13 @@ const isCitySaved = (city) => {
   return savedCities.value.some(c => isSamePlace(c, city))
 }
 
+const cityTitleSizeClass = computed(() => {
+  const len = (selectedCity.value?.name || '').trim().length
+  if (len >= 24) return 'title-xs'
+  if (len >= 16) return 'title-sm'
+  return ''
+})
+
 // Aktuelles Wetter & Aktualisierungszeit direkt aus dem Cache ableiten
 const weather = computed(() => {
   const key = getCityKey(selectedCity.value)
@@ -1380,8 +1387,8 @@ const dailyData = computed(() => {
           <line x1="4" x2="20" y1="18" y2="18" />
         </svg>
       </button>
-      <div class="current-bar-title">
-        <h2 style="font-weight: bold;">{{ selectedCity?.name || 'Lade...' }}</h2>
+      <div class="current-bar-title" :class="cityTitleSizeClass">
+        <h2 class="city-title-heading">{{ selectedCity?.name || 'Lade...' }}</h2>
         <svg v-if="selectedCity?.isCurrentLocation && geoPermissionState === 'denied'"
           class="lucide-icon title-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1953,16 +1960,39 @@ const dailyData = computed(() => {
 }
 
 .current-bar-title {
-  font-size: 1.3rem;
-  font-weight: 700;
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.city-title-heading {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.current-bar-title.title-sm .city-title-heading {
+  font-size: 1.18rem;
+}
+
+.current-bar-title.title-xs .city-title-heading {
+  font-size: 1.02rem;
 }
 
 .title-pin-icon {
-  width: 1.05em;
-  height: 1.05em;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
   color: currentColor;
 }
 
@@ -2583,6 +2613,15 @@ const dailyData = computed(() => {
 .weather-app.dark .sunset {
   background: linear-gradient(180deg, #3d2c23 0%, #30221b 100%);
   border-color: #7c4d34;
+}
+.weather-app.dark .hour-box.sunrise:hover {
+  background: linear-gradient(180deg, #4b4024 0%, #3b331d 100%);
+  border-color: #927b39;
+}
+
+.weather-app.dark .hour-box.sunset:hover {
+  background: linear-gradient(180deg, #50382c 0%, #3e2b21 100%);
+  border-color: #9e6040;
 }
 
 .weather-app.dark .sunrise .sun-label {
