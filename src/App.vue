@@ -22,6 +22,17 @@ const isMenuClosing = ref(false)
 const isEditingSaved = ref(false)
 const isRefreshingWeather = ref(false)
 
+const justRefreshed = ref(false)
+let refreshAnimTimer = null
+
+const triggerRefreshAnimation = () => {
+  clearTimeout(refreshAnimTimer)
+  justRefreshed.value = true
+  refreshAnimTimer = setTimeout(() => {
+    justRefreshed.value = false
+  }, 450)
+}
+
 // Session-Merker, ob GPS in diesem Seitenaufruf schon erfolgreich/beantwortet wurde
 const hasResolvedGpsThisSession = ref(false)
 const geoPermissionState = ref(localStorage.getItem('weather_loc_permission') || 'prompt')
@@ -265,6 +276,7 @@ const refreshAllCitiesWeather = async () => {
   isRefreshingWeather.value = false
 
   if (ok) {
+    triggerRefreshAnimation()
     showToast('Wetterdaten aller Städte aktualisiert.', 'info', 2500)
   } else {
     showToast('Wetterdaten konnten nicht aktualisiert werden.', 'warning', 4000)
@@ -688,7 +700,11 @@ watch(
     const isStale = !cached || Date.now() - cached.updatedAt > 10 * 60 * 1000
 
     if (isStale) {
-      await fetchWeatherForCities([value])
+      const hadCached = Boolean(cached?.data)
+      const ok = await fetchWeatherForCities([value])
+      if (hadCached && ok && getCityKey(selectedCity.value) === key) {
+        triggerRefreshAnimation()
+      }
     }
   },
   { immediate: true }
@@ -1577,156 +1593,153 @@ const dailyData = computed(() => {
       </div>
     </div>
 
-    <div v-if="weather && hourlyData.length > 0" class="current-weather-card">
-
-      <div class="current-details">
-        <span class="current-temp" style="font-weight: bold;">
-          <img :src="hourlyData[0].icon" alt=" " class="current-icon"
-            style="height: 75px; width: 75px; margin-bottom: -25px;" />
-          {{ hourlyData[0].temp }}{{ weather.hourly_units.temperature_2m }}
-        </span>
-      </div>
-      <div class="current-info">
-        <p class="current-weather">{{ hourlyData[0]?.description }}</p>
-      </div>
-      <br>
-      <span class="current-apparent-temperature">Gefühlt wie {{ Math.round(weather.current.apparent_temperature)
-        }}{{
-          weather.hourly_units.temperature_2m }}</span>
-    </div>
-    <h2 class="forecast-title">48-Stunden-Vorhersage</h2>
-
-    <div v-if="weather" class="weather-box">
-      <div v-for="(hour, index) in hourlyData" :key="index" class="hour-box" :class="hour.type">
-
-        <!-- Wenn es eine normale Wetterstunde ist -->
-        <template v-if="hour.type === 'weather'">
-          <div class="badge-wrapper">
-            <span v-if="hour.dayLabel" class="day-badge">{{ hour.dayLabel }}</span>
+    <Transition name="weather-fade" mode="out-in" appear>
+      <div
+        v-if="weather && hourlyData.length > 0"
+        :key="getCityKey(selectedCity)"
+        class="weather-content"
+        :class="{ 'is-refreshing': isRefreshingWeather, 'just-refreshed': justRefreshed }"
+      >
+        <div class="current-weather-card">
+          <div class="current-details">
+            <span class="current-temp" style="font-weight: bold;">
+              <img :src="hourlyData[0].icon" alt=" " class="current-icon"
+                style="height: 75px; width: 75px; margin-bottom: -25px;" />
+              {{ hourlyData[0].temp }}{{ weather.hourly_units.temperature_2m }}
+            </span>
           </div>
-          <span class="time">{{ hour.time }}</span>
-          <img :src="hour.icon" alt="Wetter Icon"
-            style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
-          <span class="temperature-box">
-            <img :src="thermoIconUrl" alt=" " class="thermo-icon" />
-            {{ hour.temp }}{{ weather.hourly_units.temperature_2m }}
-          </span>
-          <span class="prob-box">
-            💧 {{ hour.precipitation }}{{ weather.hourly_units.precipitation }}
-          </span>
-
-        </template>
-
-        <template v-else>
-          <div class="badge-wrapper">
-            <span v-if="hour.dayLabel" class="day-badge">{{ hour.dayLabel }}</span>
+          <div class="current-info">
+            <p class="current-weather">{{ hourlyData[0]?.description }}</p>
           </div>
-          <span class="time">{{ hour.time }}</span>
-          <img :src="hour.icon" :alt="hour.label"
-            style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
-
-          <span class="sun-label">{{ hour.label }}</span>
-          <span class="prob-box" style="visibility: hidden;">💧 0%</span>
-
-        </template>
-
-      </div>
-    </div>
-
-    <h2 class="forecast-title">7-Tage-Vorhersage</h2>
-
-    <div v-if="weather" class="daily-weather-box">
-
-      <div v-for="(day, index) in dailyData" :key="day.date" class="hour-box daily-box">
-
-        <span class="time">
-          {{ index === 0 ? 'Heute' : `${day.day} ${new Date(day.date + 'T12:00:00').toLocaleDateString('de-DE', {
-            day: '2-digit',
-            month: '2-digit'
-          })}` }}
-        </span>
-
-
-        <div class="daily-icons">
-
-          <img :src="day.dayIcon" alt="Tag" class="daily-icon" />
-
-          <img :src="day.nightIcon" alt="Nacht" class="daily-icon" />
-
+          <br>
+          <span class="current-apparent-temperature">Gefühlt wie {{ Math.round(weather.current.apparent_temperature) }}{{
+            weather.hourly_units.temperature_2m }}</span>
         </div>
 
+        <h2 class="forecast-title">48-Stunden-Vorhersage</h2>
 
-        <span class="temperature-box daily-temperature">
-          <span class="temp-max">
-            {{ day.tempMax }}{{ weather.daily_units.temperature_2m_max }}
-          </span>
+        <div class="weather-box">
+          <div v-for="(hour, index) in hourlyData" :key="index" class="hour-box" :class="hour.type">
+            <!-- Wenn es eine normale Wetterstunde ist -->
+            <template v-if="hour.type === 'weather'">
+              <div class="badge-wrapper">
+                <span v-if="hour.dayLabel" class="day-badge">{{ hour.dayLabel }}</span>
+              </div>
+              <span class="time">{{ hour.time }}</span>
+              <img :src="hour.icon" alt="Wetter Icon"
+                style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
+              <span class="temperature-box">
+                <img :src="thermoIconUrl" alt=" " class="thermo-icon" />
+                {{ hour.temp }}{{ weather.hourly_units.temperature_2m }}
+              </span>
+              <span class="prob-box">
+                💧 {{ hour.precipitation }}{{ weather.hourly_units.precipitation }}
+              </span>
+            </template>
 
-          <span class="temp-separator">/</span>
+            <template v-else>
+              <div class="badge-wrapper">
+                <span v-if="hour.dayLabel" class="day-badge">{{ hour.dayLabel }}</span>
+              </div>
+              <span class="time">{{ hour.time }}</span>
+              <img :src="hour.icon" :alt="hour.label"
+                style="width: 50px; height: 50px; margin: 5px 0; margin-top: -5px; margin-bottom: -5px;" />
+              <span class="sun-label">{{ hour.label }}</span>
+              <span class="prob-box" style="visibility: hidden;">💧 0%</span>
+            </template>
+          </div>
+        </div>
 
-          <span class="temp-min">
-            {{ day.tempMin }}{{ weather.daily_units.temperature_2m_min }}
-          </span>
-        </span>
+        <h2 class="forecast-title">7-Tage-Vorhersage</h2>
 
-        <span class="prob-box">
-          💧 {{ day.precipitation }}{{ weather.daily_units.precipitation_sum }}
-        </span>
+        <div class="daily-weather-box">
+          <div v-for="(day, index) in dailyData" :key="day.date" class="hour-box daily-box">
+            <span class="time">
+              {{ index === 0 ? 'Heute' : `${day.day} ${new Date(day.date + 'T12:00:00').toLocaleDateString('de-DE', {
+                day: '2-digit',
+                month: '2-digit'
+              })}` }}
+            </span>
 
+            <div class="daily-icons">
+              <img :src="day.dayIcon" alt="Tag" class="daily-icon" />
+              <img :src="day.nightIcon" alt="Nacht" class="daily-icon" />
+            </div>
+
+            <span class="temperature-box daily-temperature">
+              <span class="temp-max">
+                {{ day.tempMax }}{{ weather.daily_units.temperature_2m_max }}
+              </span>
+              <span class="temp-separator">/</span>
+              <span class="temp-min">
+                {{ day.tempMin }}{{ weather.daily_units.temperature_2m_min }}
+              </span>
+            </span>
+
+            <span class="prob-box">
+              💧 {{ day.precipitation }}{{ weather.daily_units.precipitation_sum }}
+            </span>
+          </div>
+        </div>
+
+        <!-- DEZENTER FOOTER: Aktualisierungszeit & Theme-Toggle rechts -->
+        <div class="app-footer">
+          <!-- Zentrierter Bereich -->
+          <div class="footer-center">
+            <span class="last-updated-text">
+              <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
+            </span>
+            <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }" :disabled="isRefreshingWeather"
+              @click="refreshAllCitiesWeather" title="Wetterdaten aller Städte aktualisieren"
+              aria-label="Alle Wetterdaten aktualisieren">
+              <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                <path d="M8 16H3v5" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Rechts in der Ecke: Durchklickbarer Theme-Button -->
+          <button class="theme-toggle-btn" @click="cycleTheme" :title="themeTitles[themeMode]"
+            :aria-label="themeTitles[themeMode]">
+            <!-- 1. System-Icon (Monitor) -->
+            <svg v-if="themeMode === 'system'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="20" height="14" x="2" y="3" rx="2" />
+              <line x1="8" x2="16" y1="21" y2="21" />
+              <line x1="12" x2="12" y1="17" y2="21" />
+            </svg>
+
+            <!-- 2. Helles Icon (Sonne) -->
+            <svg v-else-if="themeMode === 'light'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+
+            <!-- 3. Dunkles Icon (Mond) -->
+            <svg v-else class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          </button>
+        </div>
       </div>
 
-    </div>
-    <!-- DEZENTER FOOTER: Aktualisierungszeit & Theme-Toggle rechts -->
-    <div v-if="weather" class="app-footer">
-      <!-- Zentrierter Bereich -->
-      <div class="footer-center">
-        <span class="last-updated-text">
-          <template v-if="formattedLastUpdated">Aktualisiert: {{ formattedLastUpdated }}</template>
-        </span>
-        <button class="refresh-weather-btn" :class="{ 'spinning': isRefreshingWeather }" :disabled="isRefreshingWeather"
-          @click="refreshAllCitiesWeather" title="Wetterdaten aller Städte aktualisieren"
-          aria-label="Alle Wetterdaten aktualisieren">
-          <svg class="lucide-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-            <path d="M21 3v5h-5" />
-            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-            <path d="M8 16H3v5" />
-          </svg>
-        </button>
+      <div v-else key="loading" class="weather-loading-state">
+        Wetterdaten werden geladen…
       </div>
-
-      <!-- Rechts in der Ecke: Durchklickbarer Theme-Button -->
-      <button class="theme-toggle-btn" @click="cycleTheme" :title="themeTitles[themeMode]"
-        :aria-label="themeTitles[themeMode]">
-        <!-- 1. System-Icon (Monitor) -->
-        <svg v-if="themeMode === 'system'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect width="20" height="14" x="2" y="3" rx="2" />
-          <line x1="8" x2="16" y1="21" y2="21" />
-          <line x1="12" x2="12" y1="17" y2="21" />
-        </svg>
-
-        <!-- 2. Helles Icon (Sonne) -->
-        <svg v-else-if="themeMode === 'light'" class="lucide-icon" width="15" height="15" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2" />
-          <path d="M12 20v2" />
-          <path d="m4.93 4.93 1.41 1.41" />
-          <path d="m17.66 17.66 1.41 1.41" />
-          <path d="M2 12h2" />
-          <path d="M20 12h2" />
-          <path d="m6.34 17.66-1.41 1.41" />
-          <path d="m19.07 4.93-1.41 1.41" />
-        </svg>
-
-        <!-- 3. Dunkles Icon (Mond) -->
-        <svg v-else class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-        </svg>
-      </button>
-    </div>
+    </Transition>
 
     <!-- DEZENTES POPUP-BADGE (TOAST) -->
     <div v-if="statusToast" class="status-toast" :class="statusToast.type" @click="dismissToast">
@@ -2891,6 +2904,70 @@ const dailyData = computed(() => {
 }
 
 /* =========================================================
+   SANFTE ÜBERGÄNGE BEIM LADEN / WECHSELN / AKTUALISIEREN
+   ========================================================= */
+.weather-content {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  transition: opacity 0.25s ease, transform 0.25s ease, filter 0.25s ease;
+}
+
+.weather-content.is-refreshing {
+  opacity: 0.55;
+  transform: scale(0.992);
+  filter: blur(0.6px);
+}
+
+.weather-content.just-refreshed {
+  animation: weatherRefreshPop 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes weatherRefreshPop {
+  0% {
+    opacity: 0.65;
+    transform: translateY(4px) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.weather-fade-enter-active {
+  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.weather-fade-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.weather-fade-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.weather-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.weather-loading-state {
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.95rem;
+  color: #64748b;
+}
+
+.weather-app.dark .weather-loading-state {
+  color: #a1a1aa;
+}
+
+/* =========================================================
    REDUZIERTE ANIMATIONEN
    ========================================================= */
 @media (prefers-reduced-motion: reduce) {
@@ -2898,8 +2975,15 @@ const dailyData = computed(() => {
   .hour-box,
   .city-search,
   .location-button,
-  .search-result {
+  .search-result,
+  .weather-content,
+  .weather-fade-enter-active,
+  .weather-fade-leave-active {
     transition: none;
+  }
+
+  .weather-content.just-refreshed {
+    animation: none;
   }
 
   .hour-box:hover {
